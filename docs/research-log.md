@@ -227,3 +227,31 @@ code runs there, not about the robot.
 
 **Changes.** Nothing in v1. The track has a next step that needs no hardware (calibration and kinematics on the
 bare target) and one that does (the Pi 5).
+
+## 2026-12-05 · side track · Two real arms read from a kernel written in cancho (read-only)
+
+**Question.** Does the code of this repository read the real robot with no operating system but cancho-os
+under it, and no second machine between?
+
+**What was run.** cancho-os 0.0.100 on a Raspberry Pi 4, loaded into memory over the serial console. The
+robot's two adapter boards on a USB hub. `usb bus <place>`, then `servo scan`, `servo pos`, `arm pose` and
+`arm check 0 0 0 0 0`, for each adapter. `feetech.cho`, `calibration.cho`, `kinematics.cho`, `so101.cho` and
+`safety.cho` are this repository's, unchanged.
+
+**Result.**
+
+1. One adapter: ids 1 to 8 present. The other: ids 1 to 6 present, 7 and 8 "no answer".
+2. Six positions read on each (ticks between 456 and 3057), a pose and a judgement computed from them on each;
+   `arm check` approved a move to zero slowed to under 1% of the step, and sent nothing.
+3. 52 exchanges, 0 failed. Earlier the same day, 13 single pings: 13 answers, and an id nobody holds silent.
+4. In cancho-os's CI the same four commands run against QEMU's USB serial device with a script answering as
+   six servos.
+
+**What this does not show.** The ticks were not compared with scservo_sdk's (the gate of #5 was not run); the
+poses use the left arm's calibration for both adapters and were checked against nothing; no timing; a Pi 4, not
+the robot's Pi 5; nothing moves (`cancho-os.md` section 7).
+
+**Changes.** Nothing in v1. `cancho-os.md` says where the track stands. The next step that needs no hardware is
+#9 on `main` here, so that a write path exists to be reviewed; the next that needs the robot is the gate of #5
+run on the Pi 4, with a reference reading the same bus.
+
