@@ -1,8 +1,11 @@
 # The controller on an operating system that is itself cancho
 
-> **Status: a side track, started 2026-11-24. One result, in an emulator, read-only** (research log, same date).
-> v1's controller is still a cancho program on Debian, on the robot's Raspberry Pi 5 (`decisions.md`). Nothing here
-> has run on a real board or a real servo, and nothing here moves one.
+> **Status: a side track, started 2026-11-24. On 2026-12-05 it read two real arms, read-only** (research log,
+> same date): cancho-os on a Raspberry Pi 4, through the arms' own USB adapters, with this repository's codec,
+> calibration, kinematics and safety judgement vendored unchanged. v1's controller is still a cancho program on
+> Debian, on the robot's Raspberry Pi 5 (`decisions.md`). Nothing here moves a servo, and the kernel links no
+> function that could. Sections 3 and 4 are the first result, in an emulator, as written then; section 7 is
+> where it stands now.
 
 ## 1. What the headline claim leaves out on Linux
 
@@ -70,14 +73,16 @@ On cancho-os, branch `robot`, at `dc9e141`:
 
 1. *(done, in the emulator)* Read-only bus: six simulated servos found, two absent ids silent, positions equal to
    what the simulator holds.
-2. Calibration and kinematics on the bare target. They import `std.math`; what that needs with no libc under it
-   is unknown until tried.
+2. *(done, in the emulator and on a board)* Calibration and kinematics on the bare target. They import
+   `std.math`; what that needs with no libc under it is unknown until tried.
 3. The safety core as the only holder of the bus, on the kernel: a motion request goes through `approve` or is
-   not sent. Against the simulator first, as #9 does.
+   not sent. Against the simulator first, as #9 does. *(Half done: `arm check` runs `safety.approve` on the pose
+   read from the bus and sends nothing. The half that sends waits for #9.)*
 4. The Pi 5: a console on the debug UART, the addresses read from the board's own device tree, then a header
    UART behind RP1. This is the first step that needs the board, a debug probe and a second SD card (the robot's
    own card is not touched).
-5. The real arm, read-only first, with the gate of #5: the same ticks as scservo_sdk on the same bus. Read before
+5. The real arm, read-only first, with the gate of #5: the same ticks as scservo_sdk on the same bus. *(Read on
+   a Pi 4, 2026-12-05; the gate of #5 has not been run there: section 7.)* Read before
    write, and an operator at the e-stop for anything after that, as everywhere in this project.
 
 ## 6. What would end the track
@@ -87,3 +92,47 @@ On cancho-os, branch `robot`, at `dc9e141`:
 - The control cycle cannot be kept by a kernel that polls with interrupts masked (its present design). Then it
   needs interrupt entry into cancho, which the compiler does not have.
 - The FPGA gate of #31 gives the same guarantee for less: then the operating system is not where to spend it.
+
+## 7. Where it stands (2026-12-05)
+
+The track did not go the way section 5 ordered it. The board is a Raspberry Pi 4, not the robot's Pi 5, and the
+bus is reached the way section 6 called the fallback: the adapter boards on USB, through a USB host stack
+written in cancho (cancho-os `docs/usb.md`). It cost a driver for the Pi 4's PCIe bridge and xHCI controller,
+and no C.
+
+**What is in cancho-os from this repository**, each file with the commit it was copied at and "unchanged below
+this line": `feetech.cho` (`6192833`), `calibration.cho`, `kinematics.cho`, `so101.cho` and `safety.cho`
+(`1c9f029`). All five are equal to `main` today. `feetech_write.cho` is not there.
+
+**What was run** (cancho-os 0.0.100, its PR 172; one Pi 4, the two adapter boards of the robot behind a USB hub):
+
+- `usb bus <place>` names an adapter as the bus: its line set to 1,000,000 bits a second, 8 bits, no parity.
+- `servo scan`: ids 1 to 8 answered on one adapter (an arm and the tower's two servos), ids 1 to 6 on the other,
+  7 and 8 silent there.
+- `servo pos`: six positions on each, in ticks.
+- `arm pose`: `calibration` and `kinematics` on those ticks, to joint angles and the gripper's place.
+- `arm check 0 0 0 0 0`: `safety.approve` on the pose read, "approved, slowed", and "nothing was sent".
+- 52 exchanges on the two buses, none failed. The adapters give back no echo of what is sent.
+
+**What this does not show.**
+
+- **Not the gate of #5.** No reference read the same servos: the ticks were not compared with scservo_sdk's, and
+  52 exchanges are not 48,000.
+- **The poses are unchecked.** The kernel's table of joint spans is `xle_left.json`'s, used for both adapters,
+  and which adapter holds which arm was not told from the servos' registers (the rule of `decisions.md`). The
+  degrees are right only for the arm whose calibration that is.
+- **No timing.** An exchange was given 20 ms and never needed more; nothing finer was measured. The kernel polls
+  with interrupts masked, and the second way of section 6 to end the track is still open.
+- **Not the robot's own board.** A Pi 5's USB is behind RP1; cancho-os's Pi 5 code has never run.
+- **Nothing moves.** That needs #9 merged here first, then its write path vendored and reviewed there, then an
+  operator at the e-stop.
+
+**What it does show.** The two edges of section 1 are closed for reading on one real machine: no other program
+exists on that board to open the bus, and the bus is reached through no foreign call. The sources of this
+repository ran there unchanged.
+
+**The compiler.** cancho-os builds with cancho's `main`; this repository pins a release. On 2026-12-05 every
+cancho test here, a driver build, the seven authority checks and five of the six mutation tests were run with
+the compiler cancho-os was built with (0.1.1, `c4499c7c`) and passed with no source changed. The sixth
+(`mutate_safety.py`) needs lex-robot's sidecar and was not run; the differential tests against Python were not
+run. The pin to release 0.1.1 is PR #43.
