@@ -6,6 +6,9 @@ robot_geometry.json), at lex-robot#218 (branch fix/workspace-frames, pinned by c
 box from the floor to tray_z over the tray's footprint, as it is here (docs/design.md section 6). lex-robot's main
 still checks an infinite plane at tray_z -- the defect #218 fixes -- so main is not the oracle.
 
+One thing is not the reference's own: the tower. Its robot_geometry.json holds an estimate read from a URDF; the
+tower here is the one measured on the robot (TOWER_* below), and the reference's code is run on that capsule.
+
 What is compared, and what deliberately is not:
 - Each capsule's cart clearance must lie inside the reference's own bound. lex-robot samples the segment
   (`capsule_box_clearance`, BOX_SAMPLES points) and subtracts half a spacing, so its answer d_ref satisfies
@@ -49,6 +52,12 @@ RECORDED = [
 # The rule numbers of src/safety.cho (rule_* functions); the words are lex-robot's Collision `b` field.
 OURS = {0: "clear", 4: "collision.tower", 5: "collision.tray", 6: "collision.other"}
 
+# The tower as measured on the robot (2026-12-05), written here apart from src/safety.cho's tower(): the reference
+# is given this capsule in place of its own estimate, so a tower() that drifts from it is a mismatch.
+TOWER_BASE = (-0.135, 0.0, 0.76)
+TOWER_TOP = (-0.135, 0.0, 1.168)
+TOWER_RADIUS = 0.04
+
 # The reference's sampling of a capsule against the cart's box (collision.BOX_SAMPLES; 16 in lex-robot itself).
 REFERENCE_SAMPLES = 256
 
@@ -87,6 +96,9 @@ def load_reference(collision_dir, tmp):
                                                     without_meshes(URDF, tmp))
     if model.tray_size is None:
         raise SystemExit("robot_geometry.json has no tray_size_m: the reference would check a plane")
+    # The reference's code, on the tower as measured on the robot: its own robot_geometry.json holds an estimate
+    # from a URDF, which put the arm's rest pose inside the tower.
+    model.tower = collision.Capsule(TOWER_BASE, TOWER_TOP, TOWER_RADIUS, "tower")
     return collision, model
 
 

@@ -56,10 +56,10 @@ def run(cmd, cwd):
 
 def caught(cancho, python, tree):
     if run([cancho, "build", "--std", "tests/ik_driver.cho", K, "src/kinematics.cho", "src/so101.cho",
-            "-o", "build/ik_driver", "--backend", "cranelift"], tree).returncode:
+            "-o", "build/ik_driver"], tree).returncode:
         return "does not build"
     if run([cancho, "test", "tests/ik_test.cho", K, "src/kinematics.cho", "src/so101.cho",
-            "--std", "--backend", "cranelift"], tree).returncode:
+            "--std"], tree).returncode:
         return "cancho tests"
     r = run([python, "tests/differential_ik.py", "build/ik_driver", "--cases", "40"], tree)
     if r.returncode:
@@ -70,6 +70,16 @@ def caught(cancho, python, tree):
 def main():
     # Absolute: each mutant is built in a temporary copy, where a path relative to the checkout means nothing.
     cancho, python = str(Path(sys.argv[1]).resolve()), sys.argv[2]
+    # The tree as it is must pass first: a gate that also "catches" the unchanged sources (a compiler that refuses
+    # a flag, a missing library) would call every mutant caught and prove nothing.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp) / "t"
+        shutil.copytree(ROOT, tree, ignore=shutil.ignore_patterns(".git", "build"))
+        (tree / "build").mkdir()
+        by = caught(cancho, python, tree)
+        if by:
+            print(f"the unchanged sources are themselves refused (by {by}): nothing here is proved")
+            return 1
     missed = []
     mutants = build_mutants()
     for path, before, after, what in mutants:

@@ -70,6 +70,9 @@ def build_mutants():
         one("    return best - c.radius;",
             "    return best;",
             "the link's radius left out of the cart clearance"),
+        one("ax: -0.135, ay: 0.0, az: 0.76, bx: -0.135, by: 0.0, bz: 1.168, radius: 0.04 }",
+            "ax: -0.178, ay: 0.0, az: 0.73, bx: -0.178, by: 0.0, bz: 1.168, radius: 0.06 }",
+            "the tower put back where the URDF estimate had it, not where it was measured"),
         one("    var j = 1;\n    while j < len(caps) {",
             "    var j = 1;\n    while j < 0 {",
             "the other arm never checked"),
@@ -81,10 +84,10 @@ def run(cmd, cwd):
 
 def caught(cancho, python, tree, collision_py):
     if run([cancho, "build", "--std", "tests/safety_driver.cho", K, "src/kinematics.cho", "src/so101.cho",
-            "-o", "build/safety_driver", "--backend", "cranelift"], tree).returncode:
+            "-o", "build/safety_driver"], tree).returncode:
         return "does not build"
     if run([cancho, "test", "tests/safety_test.cho", K, "src/kinematics.cho", "src/so101.cho",
-            "--std", "--backend", "cranelift"], tree).returncode:
+            "--std"], tree).returncode:
         return "cancho tests"
     r = run([python, "tests/differential_safety.py", "build/safety_driver", "--cases", "80",
              "--collision-py", str(Path(collision_py).resolve())], tree)
@@ -98,6 +101,16 @@ def main():
     if not (Path(collision_py) / "collision.py").exists():
         print(f"lex-robot's sidecar not found at {collision_py}")
         return 1
+    # The tree as it is must pass first: a gate that also "catches" the unchanged sources (a compiler that refuses
+    # a flag, a missing library) would call every mutant caught and prove nothing.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp) / "t"
+        shutil.copytree(ROOT, tree, ignore=shutil.ignore_patterns(".git", "build"))
+        (tree / "build").mkdir()
+        by = caught(cancho, python, tree, collision_py)
+        if by:
+            print(f"the unchanged sources are themselves refused (by {by}): nothing here is proved")
+            return 1
     missed = []
     for path, before, after, what in build_mutants():
         with tempfile.TemporaryDirectory() as tmp:

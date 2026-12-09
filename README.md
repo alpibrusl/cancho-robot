@@ -19,7 +19,7 @@
 | #10 | keyboard teleoperation | in review ([#29](https://github.com/alpibrusl/cancho-robot/pull/29)) |
 | #11, #13 | the boundary to Python; measurements against the Python stack | not started |
 
-Two side tracks ask how far the claim can be pushed below the program: an FPGA between the controller and the bus ([#31](https://github.com/alpibrusl/cancho-robot/issues/31), [`docs/fpga-integration.md`](docs/fpga-integration.md)), and the controller on an operating system that is itself cancho ([`docs/cancho-os.md`](docs/cancho-os.md)). Speed of progress is not a goal; a result, positive or negative, written down with its measurement, is.
+Side tracks ask how far the claim can be pushed below the program: an FPGA between the controller and the bus ([#31](https://github.com/alpibrusl/cancho-robot/issues/31), [`docs/fpga-integration.md`](docs/fpga-integration.md)), and the controller on an operating system that is itself cancho ([`docs/cancho-os.md`](docs/cancho-os.md)). A third trains on it: a simulator of the left arm from one evening of its real motion, with the safety core in the loop ([`docs/sim.md`](docs/sim.md)). Speed of progress is not a goal; a result, positive or negative, written down with its measurement, is.
 
 ## Why
 
