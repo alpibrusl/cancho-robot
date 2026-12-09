@@ -1,0 +1,100 @@
+edition 7;
+import std.io;
+import policy;
+
+// A test driver for `tests/policy_check.py`: `policy.act` behind a pipe. Standard input is whole numbers, each a
+// float's 64 bits (`bits_of`), separated by spaces or new lines: first the 5,381 weights, then thirteen numbers an
+// observation. For each observation, one line of the five actions' bits. Nothing else is read or written.
+
+fn say[&i, &t](io: &!i Io, text: &t [byte]) -> [io_write] int {
+    io.write_all(io, text);
+    return 0;
+}
+
+// The next whole number of the input into `got[0]`: true, or false at the input's end. A number may be negative and
+// is read with wrapping, so that every 64-bit pattern, -9223372036854775808 included, comes back as itself.
+fn next_number[&i, &g](io: &!i Io, got: &!g [int]) -> [io_read] bool {
+    var c = getchar(io);
+    while c == ' ' || c == '\n' || c == '\t' || c == '\r' {
+        c = getchar(io);
+    }
+    if c < 0 {
+        return false;
+    }
+    var negative = false;
+    if c == '-' {
+        negative = true;
+        c = getchar(io);
+    }
+    var v = 0;
+    while c >= '0' && c <= '9' {
+        v = wrapping_add(wrapping_mul(v, 10), c - '0');
+        c = getchar(io);
+    }
+    if negative {
+        v = wrapping_sub(0, v);
+    }
+    got[0] = v;
+    return true;
+}
+
+fn run[&i](io: &!i Io) -> [io_read, io_write] int {
+    region r {
+        let w = alloc_slice[r](policy.weights(), 0.0);
+        let seen = alloc_slice[r](policy.observed(), 0.0);
+        let out = alloc_slice[r](policy.actions(), 0.0);
+        let got = alloc_slice[r](1, 0);
+        var k = 0;
+        while k < policy.weights() {
+            if !next_number(io, got) {
+                say(io, "policy_driver: fewer weights than policy.weights()\n");
+                return 2;
+            }
+            w[k] = float_of_bits(got[0]);
+            k = k + 1;
+        }
+        var more = true;
+        while more {
+            var j = 0;
+            while j < policy.observed() && more {
+                if next_number(io, got) {
+                    seen[j] = float_of_bits(got[0]);
+                    j = j + 1;
+                } else {
+                    more = false;
+                }
+            }
+            if more {
+                policy.act(w, seen, out);
+                var a = 0;
+                while a < policy.actions() {
+                    if a > 0 {
+                        say(io, " ");
+                    }
+                    io.print_int(io, bits_of(out[a]));
+                    a = a + 1;
+                }
+                say(io, "\n");
+            }
+        }
+    }
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(net);
+    release(clock);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(args);
+    release(signals);
+    release(exec);
+    var status = 0;
+    borrow mut io as &!i in {
+        status = run(i);
+    }
+    release(io);
+    return status;
+}

@@ -1,0 +1,81 @@
+edition 7;
+module policy;
+
+import std.math;
+
+// The reach policy's network (cancho-os docs/policy.md, D1 and D8): thirteen numbers seen, two hidden layers of 64
+// with tanh, five actions. Pure: weights and an observation in, an action out. The weights are torch's, in its order:
+// the first layer's 64 x 13 (a row an output), its 64 biases, the second's 64 x 64 and 64, the last's 5 x 64 and 5.
+//
+// What it is given: the five joints in degrees, the target less the gripper in metres (`reach.observe`), then each
+// joint's request held less its reading, in degrees (D8: the arm follows a request cycles late, and a network that
+// does not see what it asked for swings past). It scales them as the trainer did (cancho-rl scripts/c1_reach_ppo.py,
+// SCALE and `Held`): degrees by 0.01, metres by 10. The action is the network's output as it is, each to be read as a
+// fraction of 4 degrees (`reach.step` clips it to -1..1).
+
+pub fn observed() -> [] int {
+    return 13;
+}
+
+pub fn hidden() -> [] int {
+    return 64;
+}
+
+pub fn actions() -> [] int {
+    return 5;
+}
+
+// How many weights a file holds: 5,381.
+pub fn weights() -> [] int {
+    let h = hidden();
+    return h * observed() + h + h * h + h + actions() * h + actions();
+}
+
+fn scale(i: int) -> [] float {
+    if i >= 5 && i < 8 {
+        return 10.0;
+    }
+    return 0.01;
+}
+
+// One layer: out[r] = bias[r] + sum over c of w[r * n_in + c] * x[c], in that order, then tanh if `bent`.
+fn layer[&w, &x, &o](w: &w [float], at: int, n_in: int, n_out: int, x: &x [float], out: &!o [float], bent: bool) -> [] int {
+    var r = 0;
+    while r < n_out {
+        var sum = 0.0;
+        var c = 0;
+        while c < n_in {
+            sum = sum + w[at + r * n_in + c] * x[c];
+            c = c + 1;
+        }
+        sum = sum + w[at + n_out * n_in + r];
+        if bent {
+            out[r] = math.tanh(sum);
+        } else {
+            out[r] = sum;
+        }
+        r = r + 1;
+    }
+    return at + n_out * n_in + n_out;
+}
+
+// The action for `seen` into `out`: 0, or -1 if a slice is short.
+pub fn act[&w, &s, &o](w: &w [float], seen: &s [float], out: &!o [float]) -> [] int {
+    if len(w) < weights() || len(seen) < observed() || len(out) < actions() {
+        return -1;
+    }
+    region a {
+        let x = alloc_slice[a](observed(), 0.0);
+        let h1 = alloc_slice[a](hidden(), 0.0);
+        let h2 = alloc_slice[a](hidden(), 0.0);
+        var i = 0;
+        while i < observed() {
+            x[i] = seen[i] * scale(i);
+            i = i + 1;
+        }
+        var at = layer(w, 0, observed(), hidden(), x, h1, true);
+        at = layer(w, at, hidden(), hidden(), h1, h2, true);
+        layer(w, at, hidden(), actions(), h2, out, false);
+    }
+    return 0;
+}
