@@ -1,0 +1,228 @@
+edition 7;
+
+import std.io;
+import reach;
+import sim;
+import so101;
+
+// `reach_env` -- the first task behind a pipe, for a trainer that is another program (docs/sim.md, section 7;
+// cancho-rl's C1): `envs` environments of `src/reach.cho`, stepped together, each begun again when it ends.
+//
+//     reach_env <envs> <seed>
+//
+// Environment i begins with seed + i; each time one ends it begins again with the next seed not yet used, so a run
+// is its arguments and the actions it is given, and nothing else. It first prints
+//
+//     envs <n> observed 8 actions 5
+//
+// and one line an environment: the eight numbers of its observation (the joints in thousandths of a degree, then
+// the target less the gripper in micrometres). Then, for every 5 * n whole numbers read from standard input (an
+// action in thousandths, -1000 to 1000, environment 0's five first; any white space between them), one cycle of
+// each, and one line an environment:
+//
+//     <reward> <over> <rule> <left> <the eight numbers of the observation>
+//
+// `reward` is in millionths, `over` is 1 if the episode ended at this cycle, `rule` is the safety core's answer to
+// this request (0 is approved), `left` is the distance to the target after the cycle, in micrometres. When `over`
+// is 1 the observation is the first of the episode that follows. It ends at the end of its input. A token that is
+// not a whole number ends it with 2. Standard input and output, the command line and the heap, nothing else.
+
+fn say[&i, &t](io: &!i Io, text: &t [byte]) -> [io_write] int {
+    return io.write_all(io, text);
+}
+
+fn number[&s](s: &s [byte]) -> [] int {
+    var v = 0;
+    var i = 0;
+    while i < len(s) {
+        let d = int_of(s[i]) - '0';
+        if d < 0 || d > 9 || v > 100000000 {
+            return -1;
+        }
+        v = v * 10 + d;
+        i = i + 1;
+    }
+    if len(s) == 0 {
+        return -1;
+    }
+    return v;
+}
+
+fn rounded(x: float) -> [] int {
+    if x < 0.0 {
+        return 0 - truncate(0.5 - x);
+    }
+    return truncate(x + 0.5);
+}
+
+// The next whole number of the input into `value[0]`. Answers 1, 0 at the end of the input, -1 at a token that is
+// not a whole number.
+fn next[&i, &v](io: &!i Io, value: &!v [int]) -> [io_read] int {
+    var c = getchar(io);
+    while c == ' ' || c == '\n' || c == '\r' || c == '\t' {
+        c = getchar(io);
+    }
+    if c < 0 {
+        return 0;
+    }
+    var negative = false;
+    if c == '-' {
+        negative = true;
+        c = getchar(io);
+    }
+    var digits = 0;
+    var v = 0;
+    while c >= '0' && c <= '9' {
+        if v < 100000000 {
+            v = v * 10 + (c - '0');
+        }
+        digits = digits + 1;
+        c = getchar(io);
+    }
+    if digits == 0 || !(c < 0 || c == ' ' || c == '\n' || c == '\r' || c == '\t') {
+        return -1;
+    }
+    if negative {
+        v = 0 - v;
+    }
+    value[0] = v;
+    return 1;
+}
+
+fn observation[&i, &w, &f, &p](io: &!i Io, whole: &w [int], real: &f [float], e: int, spans: &p [int]) -> [io_write] int {
+    region a {
+        let seen = alloc_slice[a](reach.observed(), 0.0);
+        reach.observe(whole, real, e, spans, seen);
+        var k = 0;
+        while k < reach.observed() {
+            if k > 0 {
+                putchar(io, ' ');
+            }
+            if k < so101.moving() {
+                io.print_int(io, rounded(seen[k] * 1000.0));
+            } else {
+                io.print_int(io, rounded(seen[k] * 1000000.0));
+            }
+            k = k + 1;
+        }
+        io.newline(io);
+    }
+    return 0;
+}
+
+fn go[&i, &w, &f, &c](io: &!i Io, envs: int, seed: int, whole: &!w [int], real: &!f [float], actions: &!c [float]) -> [io_read, io_write] int {
+    region r {
+        let model = alloc_slice[r](25, 0);
+        let spans = alloc_slice[r](10, 0);
+        let rule = alloc_slice[r](1, 0);
+        let value = alloc_slice[r](1, 0);
+        sim.left_model(model);
+        sim.left_spans(spans);
+        var following = seed;
+        say(io, "envs ");
+        io.print_int(io, envs);
+        say(io, " observed ");
+        io.print_int(io, reach.observed());
+        say(io, " actions ");
+        io.print_int(io, so101.moving());
+        io.newline(io);
+        var e = 0;
+        while e < envs {
+            reach.reset(whole, real, e, following, model);
+            following = following + 1;
+            observation(io, whole, real, e, spans);
+            e = e + 1;
+        }
+        // a trainer reads these before it writes its actions: they leave now, not when a buffer fills
+        flush_out(io);
+        while true {
+            var k = 0;
+            while k < envs * so101.moving() {
+                let got = next(io, value);
+                if got == 0 && k == 0 {
+                    return 0;
+                }
+                if got != 1 {
+                    return 2;
+                }
+                actions[k] = float_of(value[0]) / 1000.0;
+                k = k + 1;
+            }
+            e = 0;
+            while e < envs {
+                let reward = reach.step(whole, real, e, actions, e * so101.moving(), spans, model, rule);
+                io.print_int(io, rounded(reward * 1000000.0));
+                putchar(io, ' ');
+                if reach.over(whole, e) {
+                    putchar(io, '1');
+                } else {
+                    putchar(io, '0');
+                }
+                putchar(io, ' ');
+                io.print_int(io, rule[0]);
+                putchar(io, ' ');
+                io.print_int(io, rounded(reach.distance(whole, real, e, spans) * 1000000.0));
+                putchar(io, ' ');
+                if reach.over(whole, e) {
+                    reach.reset(whole, real, e, following, model);
+                    following = following + 1;
+                }
+                observation(io, whole, real, e, spans);
+                e = e + 1;
+            }
+            flush_out(io);
+        }
+    }
+    return 0;
+}
+
+fn run[&h, &i, &g](heap: &!h Heap, io: &!i Io, args: &g Args) -> [heap, io_read, io_write, args] int {
+    if arg_count(args) != 3 {
+        say(io, "usage: reach_env <envs> <seed>\n");
+        return 2;
+    }
+    let envs = number(arg(args, 1));
+    let seed = number(arg(args, 2));
+    if envs < 1 || envs > 100000 || seed < 0 {
+        say(io, "reach_env: 1 to 100000 environments; a seed\n");
+        return 2;
+    }
+    // the environments are on the heap: a region holds 64 KiB, which is a few dozen of them
+    var whole = box_slice(heap, envs * reach.ints(), 0);
+    var real = box_slice(heap, envs * reach.floats(), 0.0);
+    var actions = box_slice(heap, envs * so101.moving(), 0.0);
+    var status = 0;
+    borrow mut whole as &!w in {
+        borrow mut real as &!f in {
+            borrow mut actions as &!c in {
+                status = go(io, envs, seed, contents(w), contents(f), contents(c));
+            }
+        }
+    }
+    unbox_slice(heap, whole);
+    unbox_slice(heap, real);
+    unbox_slice(heap, actions);
+    return status;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(net);
+    release(clock);
+    release(ffi);
+    release(fs);
+    release(signals);
+    release(exec);
+    var status = 0;
+    borrow mut heap as &!h in {
+        borrow args as &g in {
+            borrow mut io as &!i in {
+                status = run(h, i, g);
+            }
+        }
+    }
+    release(heap);
+    release(args);
+    release(io);
+    return status;
+}

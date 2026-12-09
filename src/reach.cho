@@ -16,7 +16,8 @@ import so101;
 // moves in each joint this cycle, `most_step()` degrees at 1. The request is kept inside the box cancho-os's
 // episodes were allowed and goes through the cycle of `sim`, so the safety core refuses and clamps as on the board.
 // The reward of a cycle is minus the distance left, in metres, and `refusal_cost()` less for a refused request. It
-// is over after `most_cycles()` cycles, or at three refusals in a row, as an episode on the board.
+// is over after `most_cycles()` cycles, or at three refusals in a row, as an episode on the board; then the cycles
+// not run are charged as if the arm had stood still where it stopped, so that ending early never pays.
 
 pub fn most_cycles() -> [] int {
     return 120;
@@ -303,7 +304,13 @@ pub fn step[&n, &f, &c, &p, &m, &r](whole: &!n [int], real: &!f [float], i: int,
         }
     }
     whole[extra + 1] = whole[extra + 1] + 1;
-    reward = reward - distance(whole, real, i, spans);
+    let left = distance(whole, real, i, spans);
+    reward = reward - left;
+    if whole[extra + 2] >= 3 && whole[extra + 1] < most_cycles() {
+        // ended on refusals: the cycles it did not run are paid as if the arm had stood still where it stopped, so
+        // that being refused on purpose to end early earns less than standing still (a PPO run found it)
+        reward = reward - float_of(most_cycles() - whole[extra + 1]) * left;
+    }
     if whole[extra + 1] >= most_cycles() || whole[extra + 2] >= 3 {
         whole[extra + 3] = 1;
     }

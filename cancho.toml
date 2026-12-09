@@ -62,3 +62,11 @@ name = "reach"
 sources = ["src/reach", "src/sim", "src/ik", "src/safety", "src/kinematics", "src/so101", "src/calibration", "tools/reach"]
 std = true
 out = "build/reach"
+
+# The first task behind a pipe, for a trainer that is another program (docs/sim.md, section 7;
+# authority/reach_env.ceiling) -- arguments, standard input and output, and the heap.
+[[bin]]
+name = "reach_env"
+sources = ["src/reach", "src/sim", "src/ik", "src/safety", "src/kinematics", "src/so101", "src/calibration", "tools/reach_env"]
+std = true
+out = "build/reach_env"

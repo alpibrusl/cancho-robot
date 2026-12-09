@@ -13,9 +13,11 @@
 | `src/sim.cho` | one cycle of what cancho-os does with a request, and what the servos then do | `tests/differential_sim.py`, 7 checks, and more with a real arm's episodes |
 | `src/reach.cho` | the first task: the gripper to a point; `reset`, `step`, an observation, a reward, many at once | `tests/reach_check.py`, 7 checks |
 | `tools/reach.cho` | four policies that are not learned, run on it | the same |
+| `tools/reach_env.cho` | the task behind a pipe, for a trainer that is another program (section 7) | `tests/reach_env_check.py`, 5 checks |
 
-All three are pure but for the tool's arguments, console and heap (`authority/sim_driver.ceiling`,
-`authority/reach.ceiling`): no bus, no file, no clock. A run is its arguments.
+All are pure but for the tools' arguments, console and heap (`authority/sim_driver.ceiling`,
+`authority/reach.ceiling`, `authority/reach_env.ceiling`): no bus, no file, no clock. A run is its arguments and,
+for `reach_env`, the actions it is given.
 
 It is not cancho-os's `sim/servos.cho`, which is a servo bus for QEMU and answers that a joint is at its goal at once.
 
@@ -80,24 +82,28 @@ gripper would be at a pose in stage 0's working box, so it can be reached. An **
 degrees and the target less the gripper in metres. An **action** is five numbers of -1 to 1: how far the request
 moves in each joint this cycle, 4 degrees at 1; the request stays inside the box the board's episodes were allowed.
 The **reward** of a cycle is minus the distance left in metres, and 0.1 less for a request the safety core refused.
-It is **over** after 120 cycles (6 s), or at three refusals in a row, as an episode on the board. `step_all` runs
-many at once.
+It is **over** after 120 cycles (6 s), or at three refusals in a row, as an episode on the board; an episode that
+ends on refusals is charged for the cycles it did not run as if the arm had stood still where it stopped, so that
+ending early never pays (section 7 says how that was found). `step_all` runs many at once.
 
-`reach <policy> <seed> <envs>`, three seeds of 200 environments, with the board's safety core:
+`reach <policy> <seed> <envs>`, three seeds of 200 environments:
 
 | policy | return | left at the end | within 1 cm | refused |
 |---|---|---|---|---|
 | `still` (asks for nothing) | -6.75 to -6.89 | 56 to 58 mm | 0 of 200 | 0 |
 | `push` (the most, every joint, every cycle) | -10.16 to -10.31 | 100 to 102 mm | 0 | 0 |
-| `random` | -4.64 to -4.96 | 37 to 41 mm | 2 to 4 | 814 to 835 |
-| `scripted` (inverse kinematics from what is observed, every cycle) | -1.44 to -1.47 | 13 mm | 98 to 107 | 290 to 324 |
+| `jam` (the least, every joint: refused from the first cycle) | -7.43 to -7.58 | 60 to 61 mm | 0 | 600 |
+| `random` | -5.24 to -5.44 | 37 to 41 mm | 2 to 4 | 814 to 835 |
+| `scripted` (inverse kinematics from what is observed, every cycle) | -2.15 to -2.22 | 13 mm | 98 to 107 | 290 to 324 |
 
-The reward asks for the reach: the three that are not trying earn a third of the scripted policy's or less, and end
-near a target a twentieth as often. The scripted policy is a floor and no more: it is refused some three hundred
-times in 200 episodes and half its episodes end more than a centimetre away, because the solver's answer for a
-point is often a pose outside the box. A policy that learns the box should beat it.
+The reward asks for the reach: the four that are not trying earn under two thirds of the scripted policy's, end
+near a target a quarter as often or less, and being refused on purpose earns less than standing still. The scripted
+policy is a floor and no more: it is refused some three hundred times in 200 episodes and half its episodes end more
+than a centimetre away, because the solver's answer for a point is often a pose outside the box. A policy that
+learns the box should beat it.
 
-2,000 environments at once ran 213,528 cycles in 1.9 s on one core of the trainer's machine: 113,000 cycles a second.
+2,000 environments at once run about 210,000 cycles in 2 s on one core of the trainer's machine: over 100,000 cycles
+a second.
 
 ## 5. The tower
 
@@ -121,3 +127,18 @@ rule this one does not (`hot.board`), so the two files are still not the same fi
   judge here holds the baselines' order, not the arithmetic.
 - The interface cancho-rl will finally want: its control track has not started (its design, 4b), and the shape here
   is that section's reading, in flat slices.
+
+## 7. A trainer in another program
+
+`tools/reach_env.cho` is the task behind a pipe: `reach_env <envs> <seed>` prints each environment's observation,
+reads one line of five actions an environment (thousandths, -1000 to 1000), answers the reward, whether it ended, the
+safety core's rule and the distance left, and begins an ended environment again with the next seed not yet used.
+Asked for nothing it gives `reach still`'s numbers to the digit, and pushing gives `reach push`'s
+(`tests/reach_env_check.py`). From Python at 256 environments it runs about 84,000 steps a second.
+
+cancho-rl's C1 (its `docs/design.md` section 49) trained a torch PPO reference through it. The first run found that
+ending an episode on refusals paid better than reaching: a policy pushed joints 2 to 5 to their least, was refused
+three times from the rest pose, and ended at its third cycle. The task now charges the cycles not run (section 4),
+and `reach jam` is that policy as a baseline. On the fixed task both seeds end 8 mm from the target on average,
+against inverse kinematics' 13 mm, within a centimetre about 140 times of 200 against about 100, and are never
+refused. That is a policy in the simulator; what it does on the arm is cancho-os's T8 and T9.

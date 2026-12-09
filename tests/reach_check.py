@@ -50,7 +50,7 @@ def main():
         print(__doc__)
         return 2
     program = sys.argv[1]
-    policies = ["still", "push", "random", "scripted"]
+    policies = ["still", "push", "jam", "random", "scripted"]
 
     first = run(program, "still", 1, 4)
     if first["cycles"] != 4 * 120 or first["refused"] != 0:
@@ -61,7 +61,7 @@ def main():
     for policy in policies:
         if run(program, policy, 7, 50)["text"] != run(program, policy, 7, 50)["text"]:
             fail("%s: the same arguments gave another line" % policy)
-    ok("the same arguments give the same line, for each of the four policies")
+    ok("the same arguments give the same line, for each of the five policies")
 
     for policy in policies:
         alone = [run(program, policy, 20 + i, 1) for i in range(12)]
@@ -84,7 +84,7 @@ def main():
                  " ".join(str(r["near"]) for r in runs), " ".join(str(r["refused"]) for r in runs)))
     for k in range(3):
         scripted = table["scripted"][k]
-        for other in ("still", "push", "random"):
+        for other in ("still", "push", "jam", "random"):
             if table[other][k]["return"] * 2 > scripted["return"] * 3:
                 fail("%s earns %d where the scripted policy earns %d: the reward does not ask for the reach"
                      % (other, table[other][k]["return"], scripted["return"]))
@@ -94,8 +94,12 @@ def main():
             fail("the scripted policy ends within a centimetre %d times of 200, %d um away on average" % (scripted["near"], scripted["final"]))
         if table["still"][k]["near"] != 0 or table["still"][k]["refused"] != 0:
             fail("standing still ended near a target, or was refused")
-    ok("over three seeds of 200: the scripted policy reaches, and still, push and random each earn under two thirds of it")
-    ok("and none of the three ends near a target a quarter as often")
+        if table["jam"][k]["return"] >= table["still"][k]["return"]:
+            fail("being refused on purpose earns %d, standing still %d: an episode ended by refusals pays"
+                 % (table["jam"][k]["return"], table["still"][k]["return"]))
+    ok("over three seeds of 200: the scripted policy reaches, still, push, jam and random each earn under two thirds of it,")
+    ok("and being refused on purpose earns less than standing still")
+    ok("and none of the four ends near a target a quarter as often")
 
     began = time.time()
     many = run(program, "random", 1, 2000)

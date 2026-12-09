@@ -1,0 +1,6 @@
+# tools/reach_env.cho with the first task, the simulator and the safety core: the command line, standard input and
+# output, and the heap its environments are kept on. No bus, no file, no clock: a run is its arguments and its input.
+args
+heap
+io_read
+io_write
