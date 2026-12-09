@@ -46,3 +46,19 @@ name = "check"
 sources = ["src/rules", "src/check", "src/safety", "src/ik", "src/kinematics", "src/so101", "tests/check_driver"]
 std = true
 out = "build/check"
+
+# The test harness for the simulator (docs/sim.md): one cycle of cancho-os's arm and stage 0's joints behind a
+# pipe, held to its own ceiling (authority/sim_driver.ceiling).
+[[bin]]
+name = "sim_driver"
+sources = ["src/sim", "src/safety", "src/kinematics", "src/so101", "src/calibration", "tests/sim_driver"]
+std = true
+out = "build/sim_driver"
+
+# `reach`: the baselines of the first task a policy is trained on (docs/sim.md), held to its own ceiling
+# (authority/reach.ceiling) -- arguments, the console and the heap.
+[[bin]]
+name = "reach"
+sources = ["src/reach", "src/sim", "src/ik", "src/safety", "src/kinematics", "src/so101", "src/calibration", "tools/reach"]
+std = true
+out = "build/reach"

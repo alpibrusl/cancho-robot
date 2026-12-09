@@ -1,0 +1,264 @@
+edition 7;
+
+import std.io;
+import calibration;
+import ik;
+import kinematics;
+import reach;
+import sim;
+import so101;
+
+// `reach` -- the baselines of the first task (docs/sim.md; cancho-rl's C0): `envs` environments of `src/reach.cho`
+// run at once, each to its end, under one policy that is not learned.
+//
+//     reach <policy> <seed> <envs>
+//
+// Environment i begins with seed + i. The policies: `still` asks for nothing; `push` asks for the most in every
+// joint, every cycle; `random` draws each number from its own seeded generator; `scripted` solves the inverse
+// kinematics for the target from where the arm is read, every cycle, and asks for the step toward the solution.
+// One line:
+//
+//     policy <p> seed <s> envs <n> cycles <c> return <r> final <f> near <k> refused <x>
+//
+// `cycles` is all the cycles run, `return` the mean of an environment's summed reward in thousandths, `final` the
+// mean distance left at the end in micrometres, `near` how many ended within a centimetre, `refused` the requests
+// the safety core refused. The same arguments give the same line. The command line and the console, nothing else.
+
+fn say[&i, &t](io: &!i Io, text: &t [byte]) -> [io_write] int {
+    return io.write_all(io, text);
+}
+
+fn number[&s](s: &s [byte]) -> [] int {
+    var v = 0;
+    var i = 0;
+    while i < len(s) {
+        let d = int_of(s[i]) - '0';
+        if d < 0 || d > 9 || v > 100000000 {
+            return -1;
+        }
+        v = v * 10 + d;
+        i = i + 1;
+    }
+    if len(s) == 0 {
+        return -1;
+    }
+    return v;
+}
+
+fn same[&a, &b](a: &a [byte], b: &b [byte]) -> [] bool {
+    if len(a) != len(b) {
+        return false;
+    }
+    var i = 0;
+    while i < len(a) {
+        if int_of(a[i]) != int_of(b[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn rounded(x: float) -> [] int {
+    if x < 0.0 {
+        return 0 - truncate(0.5 - x);
+    }
+    return truncate(x + 0.5);
+}
+
+// The scripted policy for one environment: the step toward the inverse kinematics' answer for the target, from
+// what is observed alone. Nothing asked for when the solver has no answer.
+fn scripted[&o, &l, &c](seen: &o [float], limits: &l [float], action: &!c [float], at: int) -> [] int {
+    region a {
+        let current = alloc_slice[a](so101.moving(), 0.0);
+        let pose = alloc_slice[a](16, 0.0);
+        let target = alloc_slice[a](3, 0.0);
+        let solution = alloc_slice[a](so101.moving(), 0.0);
+        let error_m = alloc_slice[a](1, 0.0);
+        let iterations = alloc_slice[a](1, 0);
+        var j = 0;
+        while j < so101.moving() {
+            current[j] = seen[j];
+            action[at + j] = 0.0;
+            j = j + 1;
+        }
+        if kinematics.forward(current, pose) != 0 {
+            return -1;
+        }
+        target[0] = pose[3] + seen[so101.moving()];
+        target[1] = pose[7] + seen[so101.moving() + 1];
+        target[2] = pose[11] + seen[so101.moving() + 2];
+        if ik.solve(current, target, solution, limits, error_m, iterations) != ik.status_ok() {
+            return -1;
+        }
+        j = 0;
+        while j < so101.moving() {
+            action[at + j] = (solution[j] - current[j]) / reach.most_step();
+            j = j + 1;
+        }
+    }
+    return 0;
+}
+
+fn run[&h, &i, &g](heap: &!h Heap, io: &!i Io, args: &g Args) -> [heap, io_write, args] int {
+    if arg_count(args) != 4 {
+        say(io, "usage: reach still|push|random|scripted <seed> <envs>\n");
+        return 2;
+    }
+    let name = arg(args, 1);
+    var policy = -1;
+    if same(name, "still") {
+        policy = 0;
+    }
+    if same(name, "push") {
+        policy = 1;
+    }
+    if same(name, "random") {
+        policy = 2;
+    }
+    if same(name, "scripted") {
+        policy = 3;
+    }
+    let seed = number(arg(args, 2));
+    let envs = number(arg(args, 3));
+    if policy < 0 || seed < 0 || envs < 1 || envs > 100000 {
+        say(io, "reach: a policy of still, push, random or scripted; a seed; 1 to 100000 environments\n");
+        return 2;
+    }
+    // the environments are on the heap: a region holds 64 KiB, which is a few dozen of them
+    var whole = box_slice(heap, envs * reach.ints(), 0);
+    var real = box_slice(heap, envs * reach.floats(), 0.0);
+    var actions = box_slice(heap, envs * so101.moving(), 0.0);
+    var sums = box_slice(heap, envs * 2, 0.0);
+    var draws = box_slice(heap, envs, 0);
+    borrow mut whole as &!w in {
+        borrow mut real as &!f in {
+            borrow mut actions as &!c in {
+                borrow mut sums as &!u in {
+                    borrow mut draws as &!d in {
+                        go(io, name, policy, seed, envs, contents(w), contents(f), contents(c), contents(u), contents(d));
+                    }
+                }
+            }
+        }
+    }
+    unbox_slice(heap, whole);
+    unbox_slice(heap, real);
+    unbox_slice(heap, actions);
+    unbox_slice(heap, sums);
+    unbox_slice(heap, draws);
+    return 0;
+}
+
+// The run itself. `sums` holds this cycle's reward of each environment, then each one's return.
+fn go[&i, &t, &w, &f, &c, &u, &d](io: &!i Io, name: &t [byte], policy: int, seed: int, envs: int, whole: &!w [int], real: &!f [float], actions: &!c [float], sums: &!u [float], draws: &!d [int]) -> [io_write] int {
+    region r {
+        let model = alloc_slice[r](25, 0);
+        let spans = alloc_slice[r](10, 0);
+        let limits = alloc_slice[r](10, 0.0);
+        let seen = alloc_slice[r](reach.observed(), 0.0);
+        sim.left_model(model);
+        sim.left_spans(spans);
+        var j = 0;
+        while j < so101.moving() {
+            limits[j * 2] = calibration.degrees(spans[j * 2], spans[j * 2], spans[j * 2 + 1]);
+            limits[j * 2 + 1] = calibration.degrees(spans[j * 2 + 1], spans[j * 2], spans[j * 2 + 1]);
+            j = j + 1;
+        }
+        var i = 0;
+        while i < envs {
+            reach.reset(whole, real, i, seed + i, model);
+            draws[i] = (seed + i) * 7919 % 2147483648;
+            i = i + 1;
+        }
+        var cycles = 0;
+        var refused = 0;
+        var going = envs;
+        while going > 0 {
+            i = 0;
+            while i < envs {
+                j = 0;
+                while j < so101.moving() {
+                    var a = 0.0;
+                    if policy == 1 {
+                        a = 1.0;
+                    }
+                    if policy == 2 {
+                        draws[i] = (draws[i] * 1103515245 + 12345) % 2147483648;
+                        a = float_of(draws[i] / 65536 % 2001 - 1000) / 1000.0;
+                    }
+                    actions[i * so101.moving() + j] = a;
+                    j = j + 1;
+                }
+                if policy == 3 && !reach.over(whole, i) {
+                    reach.observe(whole, real, i, spans, seen);
+                    scripted(seen, limits, actions, i * so101.moving());
+                }
+                if !reach.over(whole, i) {
+                    cycles = cycles + 1;
+                }
+                i = i + 1;
+            }
+            going = reach.step_all(whole, real, envs, actions, spans, model, sums);
+            i = 0;
+            while i < envs {
+                sums[envs + i] = sums[envs + i] + sums[i];
+                i = i + 1;
+            }
+        }
+        var total = 0.0;
+        var left = 0.0;
+        var near = 0;
+        i = 0;
+        while i < envs {
+            total = total + sums[envs + i];
+            refused = refused + reach.refused(whole, i);
+            let d = reach.distance(whole, real, i, spans);
+            left = left + d;
+            if d < 0.01 {
+                near = near + 1;
+            }
+            i = i + 1;
+        }
+        say(io, "policy ");
+        say(io, name);
+        say(io, " seed ");
+        io.print_int(io, seed);
+        say(io, " envs ");
+        io.print_int(io, envs);
+        say(io, " cycles ");
+        io.print_int(io, cycles);
+        say(io, " return ");
+        io.print_int(io, rounded(total / float_of(envs) * 1000.0));
+        say(io, " final ");
+        io.print_int(io, rounded(left / float_of(envs) * 1000000.0));
+        say(io, " near ");
+        io.print_int(io, near);
+        say(io, " refused ");
+        io.print_int(io, refused);
+        io.newline(io);
+    }
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(net);
+    release(clock);
+    release(ffi);
+    release(fs);
+    release(signals);
+    release(exec);
+    var status = 0;
+    borrow mut heap as &!h in {
+        borrow args as &g in {
+            borrow mut io as &!i in {
+                status = run(h, i, g);
+            }
+        }
+    }
+    release(heap);
+    release(args);
+    release(io);
+    return status;
+}

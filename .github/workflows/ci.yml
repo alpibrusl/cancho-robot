@@ -196,3 +196,29 @@ jobs:
       - name: Gate dry-run authority is within its ceiling (the proof it sends nothing)
         working-directory: robot
         run: python3 tests/authority_check.py ../cancho/target/release/cancho authority/gate_driver.ceiling tests/gate_driver.cho src/gate.cho
+
+      - name: Build the simulator's driver (docs/sim.md)
+        working-directory: robot
+        run: ../cancho/target/release/cancho build --std tests/sim_driver.cho src/sim.cho src/safety.cho src/kinematics.cho src/so101.cho src/calibration.cho -o build/sim_driver
+
+      - name: The simulator's cycle against arithmetic written apart from it (seven checks; a real arm's episodes are a local run)
+        working-directory: robot
+        run: |
+          python3 tests/differential_sim.py build/sim_driver | tee /tmp/sim.txt
+          test "$(grep -c '^ok' /tmp/sim.txt)" = 7
+
+      - name: The simulator's authority is within its ceiling (standard input and output)
+        working-directory: robot
+        run: python3 tests/authority_check.py ../cancho/target/release/cancho authority/sim_driver.ceiling tests/sim_driver.cho src/sim.cho src/safety.cho src/kinematics.cho src/so101.cho src/calibration.cho
+
+      - name: Build `reach`, the first task's baselines, and hold it to its ceiling (arguments, the console, the heap)
+        working-directory: robot
+        run: |
+          ../cancho/target/release/cancho build --std tools/reach.cho src/reach.cho src/sim.cho src/ik.cho src/kinematics.cho src/so101.cho src/calibration.cho src/safety.cho -o build/reach
+          python3 tests/authority_check.py ../cancho/target/release/cancho authority/reach.ceiling tools/reach.cho src/reach.cho src/sim.cho src/ik.cho src/kinematics.cho src/so101.cho src/calibration.cho src/safety.cho
+
+      - name: The first task and its baselines (seven checks; the order of the four policies, the same run twice, speed)
+        working-directory: robot
+        run: |
+          python3 tests/reach_check.py build/reach | tee /tmp/reach.txt
+          test "$(grep -c '^ok' /tmp/reach.txt)" = 7

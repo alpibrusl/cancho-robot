@@ -170,9 +170,13 @@ pub struct Capsule {
     radius: float,
 }
 
-// The tower, as lex-robot measured it: a vertical capsule behind the arm bases.
+// The tower, as measured on this robot (2026-12-05, cancho-os docs/demo-arm.md section 9): a pole about 6 cm
+// across, in the same row as the arm bases and midway between them, read from two photographs with a tape. The
+// radius is 4 cm, a centimetre over the pole's, for the reading. The box its foot stands on (13.7 cm wide, 5.5 cm
+// tall, between the bases) is not in the capsule. Until then this was lex-robot's estimate from a URDF (x -0.178,
+// z from 0.73, radius 0.06), which put the arm's own rest pose inside the tower.
 pub fn tower() -> [] Capsule {
-    return Capsule { ax: -0.178, ay: 0.0, az: 0.73, bx: -0.178, by: 0.0, bz: 1.168, radius: 0.06 };
+    return Capsule { ax: -0.135, ay: 0.0, az: 0.76, bx: -0.135, by: 0.0, bz: 1.168, radius: 0.04 };
 }
 
 // The cart: a box from the floor up to the tray over the tray's footprint, not an infinite plane. `tray_z` is its

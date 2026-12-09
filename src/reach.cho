@@ -1,0 +1,329 @@
+edition 7;
+module reach;
+
+import calibration;
+import kinematics;
+import safety;
+import sim;
+import so101;
+
+// The first task for a policy (docs/sim.md; cancho-rl's design 4b, milestone C0): bring the left arm's gripper to
+// a point, in the simulator. An environment is a seeded instance: `reset` with a seed, `step` with an action, an
+// observation, a reward and whether it is over; `step_all` runs many at once. Pure, like `sim`.
+//
+// An episode begins with the arm at its rest pose and a target that is where the gripper would be at a pose drawn
+// in the working box of stage 0, so it can be reached. An action is five numbers of -1 to 1: how far the request
+// moves in each joint this cycle, `most_step()` degrees at 1. The request is kept inside the box cancho-os's
+// episodes were allowed and goes through the cycle of `sim`, so the safety core refuses and clamps as on the board.
+// The reward of a cycle is minus the distance left, in metres, and `refusal_cost()` less for a refused request. It
+// is over after `most_cycles()` cycles, or at three refusals in a row, as an episode on the board.
+
+pub fn most_cycles() -> [] int {
+    return 120;
+}
+
+pub fn most_step() -> [] float {
+    return 4.0;
+}
+
+pub fn refusal_cost() -> [] float {
+    return 0.1;
+}
+
+// The places an environment takes: whole numbers (the arm's state, the generator, cycles done, refusals in a row,
+// whether it is over, refusals in all) and floats (the request held, the target).
+pub fn ints() -> [] int {
+    return sim.state_size() + 5;
+}
+
+pub fn floats() -> [] int {
+    return so101.moving() + 3;
+}
+
+// An observation: the five joints in degrees, then the target less the gripper, in metres.
+pub fn observed() -> [] int {
+    return so101.moving() + 3;
+}
+
+// The rest pose the left arm was read at, in ticks, and the request that holds it.
+fn rest_tick(j: int) -> [] int {
+    if j == 0 {
+        return 1966;
+    }
+    if j == 1 {
+        return 443;
+    }
+    if j == 2 {
+        return 3034;
+    }
+    if j == 3 {
+        return 973;
+    }
+    return 2142;
+}
+
+fn rest_degree(j: int) -> [] float {
+    if j == 0 {
+        return 4.0;
+    }
+    if j == 1 {
+        return -101.0;
+    }
+    if j == 2 {
+        return 96.0;
+    }
+    if j == 3 {
+        return -95.0;
+    }
+    return 8.0;
+}
+
+// The box a request stays in: the one the board's episodes were allowed (the working box and the rest pose).
+pub fn least(j: int) -> [] float {
+    if j == 0 {
+        return -3.0;
+    }
+    if j == 1 {
+        return -102.0;
+    }
+    if j == 2 {
+        return 75.0;
+    }
+    if j == 3 {
+        return -95.0;
+    }
+    return -20.0;
+}
+
+pub fn most(j: int) -> [] float {
+    if j == 0 {
+        return 18.0;
+    }
+    if j == 1 {
+        return -80.0;
+    }
+    if j == 2 {
+        return 97.0;
+    }
+    if j == 3 {
+        return -74.0;
+    }
+    return 40.0;
+}
+
+// The working box of stage 0, where a target's pose is drawn: away from the joints' limits.
+fn work_least(j: int) -> [] float {
+    if j == 1 {
+        return -92.0;
+    }
+    if j == 3 {
+        return -86.0;
+    }
+    return least(j);
+}
+
+fn work_most(j: int) -> [] float {
+    if j == 2 {
+        return 87.0;
+    }
+    return most(j);
+}
+
+// The generator: 31 bits of state, the high bits used (as cancho-os's train/plan.cho).
+fn next[&s](state: &!s [int], at: int) -> [] int {
+    state[at] = (state[at] * 1103515245 + 12345) % 2147483648;
+    return state[at] / 65536;
+}
+
+fn gripper[&d, &p](degrees: &d [float], point: &!p [float]) -> [] int {
+    region a {
+        let pose = alloc_slice[a](16, 0.0);
+        if kinematics.forward(degrees, pose) != 0 {
+            return -1;
+        }
+        point[0] = pose[3];
+        point[1] = pose[7];
+        point[2] = pose[11];
+    }
+    return 0;
+}
+
+// Where the arm of environment `i` is read, in degrees.
+fn pose_of[&n, &p, &d](whole: &n [int], i: int, spans: &p [int], degrees: &!d [float]) -> [] int {
+    let base = i * ints();
+    var j = 0;
+    while j < so101.moving() {
+        degrees[j] = calibration.degrees(sim.read_of(whole[base + j]), spans[j * 2], spans[j * 2 + 1]);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Environment `i` begun again with `seed`: the arm at rest, a new target. Answers 0, or -1 if the slices are too
+// small for `i` or the model is not one.
+pub fn reset[&n, &f, &m](whole: &!n [int], real: &!f [float], i: int, seed: int, model: &m [int]) -> [] int {
+    if i < 0 || len(whole) < (i + 1) * ints() || len(real) < (i + 1) * floats() || !sim.model_ok(model) {
+        return -1;
+    }
+    let base = i * ints();
+    let fbase = i * floats();
+    let extra = base + sim.state_size();
+    region a {
+        let ticks = alloc_slice[a](so101.moving(), 0);
+        let drawn = alloc_slice[a](so101.moving(), 0.0);
+        let point = alloc_slice[a](3, 0.0);
+        var j = 0;
+        while j < so101.moving() {
+            ticks[j] = rest_tick(j);
+            real[fbase + j] = rest_degree(j);
+            j = j + 1;
+        }
+        sim.reset(whole[base..base + sim.state_size()], ticks, model);
+        var s = seed % 2147483648;
+        if s < 0 {
+            s = 0 - s;
+        }
+        whole[extra] = s;
+        whole[extra + 1] = 0;
+        whole[extra + 2] = 0;
+        whole[extra + 3] = 0;
+        whole[extra + 4] = 0;
+        // a few turns of the generator first: seeds that are close give states that are close
+        next(whole, extra);
+        next(whole, extra);
+        j = 0;
+        while j < so101.moving() {
+            let low = work_least(j);
+            let span = work_most(j) - low;
+            drawn[j] = low + span * float_of(next(whole, extra) % 1001) / 1000.0;
+            j = j + 1;
+        }
+        gripper(drawn, point);
+        real[fbase + so101.moving()] = point[0];
+        real[fbase + so101.moving() + 1] = point[1];
+        real[fbase + so101.moving() + 2] = point[2];
+    }
+    return 0;
+}
+
+// What a policy sees of environment `i`, into `seen` (`observed()` places).
+pub fn observe[&n, &f, &p, &o](whole: &n [int], real: &f [float], i: int, spans: &p [int], seen: &!o [float]) -> [] int {
+    if i < 0 || len(whole) < (i + 1) * ints() || len(real) < (i + 1) * floats() || len(seen) < observed() {
+        return -1;
+    }
+    let fbase = i * floats();
+    region a {
+        let degrees = alloc_slice[a](so101.moving(), 0.0);
+        let point = alloc_slice[a](3, 0.0);
+        pose_of(whole, i, spans, degrees);
+        gripper(degrees, point);
+        var j = 0;
+        while j < so101.moving() {
+            seen[j] = degrees[j];
+            j = j + 1;
+        }
+        seen[so101.moving()] = real[fbase + so101.moving()] - point[0];
+        seen[so101.moving() + 1] = real[fbase + so101.moving() + 1] - point[1];
+        seen[so101.moving() + 2] = real[fbase + so101.moving() + 2] - point[2];
+    }
+    return 0;
+}
+
+// How far the gripper of environment `i` is from its target, in metres.
+pub fn distance[&n, &f, &p](whole: &n [int], real: &f [float], i: int, spans: &p [int]) -> [] float {
+    region a {
+        let seen = alloc_slice[a](observed(), 0.0);
+        if observe(whole, real, i, spans, seen) != 0 {
+            return 0.0;
+        }
+        let dx = seen[so101.moving()];
+        let dy = seen[so101.moving() + 1];
+        let dz = seen[so101.moving() + 2];
+        return sqrt(dx * dx + dy * dy + dz * dz);
+    }
+}
+
+pub fn over[&n](whole: &n [int], i: int) -> [] bool {
+    return whole[i * ints() + sim.state_size() + 3] != 0;
+}
+
+// How many requests of environment `i` the safety core has refused since its reset.
+pub fn refused[&n](whole: &n [int], i: int) -> [] int {
+    return whole[i * ints() + sim.state_size() + 4];
+}
+
+fn bounded(v: float, low: float, high: float) -> [] float {
+    if v < low {
+        return low;
+    }
+    if v > high {
+        return high;
+    }
+    return v;
+}
+
+// One cycle of environment `i` with the five numbers of `action` from `at` on. Answers the reward; `rule` gets the
+// safety core's answer. An environment that is over is left as it is and answers 0.
+pub fn step[&n, &f, &c, &p, &m, &r](whole: &!n [int], real: &!f [float], i: int, action: &c [float], at: int, spans: &p [int], model: &m [int], rule: &!r [int]) -> [] float {
+    if i < 0 || len(whole) < (i + 1) * ints() || len(real) < (i + 1) * floats() || len(action) < at + so101.moving() || len(rule) < 1 {
+        return 0.0;
+    }
+    let base = i * ints();
+    let fbase = i * floats();
+    let extra = base + sim.state_size();
+    rule[0] = safety.rule_ok();
+    if whole[extra + 3] != 0 {
+        return 0.0;
+    }
+    var reward = 0.0;
+    region a {
+        let request = alloc_slice[a](so101.moving(), 0.0);
+        let read = alloc_slice[a](so101.moving(), 0);
+        let goals = alloc_slice[a](so101.moving(), 0);
+        let joint = alloc_slice[a](1, 0);
+        var j = 0;
+        while j < so101.moving() {
+            let moved = bounded(action[at + j], -1.0, 1.0) * most_step();
+            request[j] = bounded(real[fbase + j] + moved, least(j), most(j));
+            j = j + 1;
+        }
+        rule[0] = sim.cycle(whole[base..base + sim.state_size()], request, spans, model, read, goals, joint);
+        if rule[0] == safety.rule_ok() {
+            // the request is the one held from now on; a refused one is forgotten
+            j = 0;
+            while j < so101.moving() {
+                real[fbase + j] = request[j];
+                j = j + 1;
+            }
+            whole[extra + 2] = 0;
+        } else {
+            whole[extra + 2] = whole[extra + 2] + 1;
+            whole[extra + 4] = whole[extra + 4] + 1;
+            reward = reward - refusal_cost();
+        }
+    }
+    whole[extra + 1] = whole[extra + 1] + 1;
+    reward = reward - distance(whole, real, i, spans);
+    if whole[extra + 1] >= most_cycles() || whole[extra + 2] >= 3 {
+        whole[extra + 3] = 1;
+    }
+    return reward;
+}
+
+// One cycle of the first `n` environments: environment `i` takes the five numbers of `actions` from `i * 5`, and
+// its reward goes to `rewards[i]`. Answers how many are still going.
+pub fn step_all[&n, &f, &c, &p, &m, &w](whole: &!n [int], real: &!f [float], n: int, actions: &c [float], spans: &p [int], model: &m [int], rewards: &!w [float]) -> [] int {
+    var going = 0;
+    region a {
+        let rule = alloc_slice[a](1, 0);
+        var i = 0;
+        while i < n && i < len(rewards) {
+            rewards[i] = step(whole, real, i, actions, i * so101.moving(), spans, model, rule);
+            if !over(whole, i) {
+                going = going + 1;
+            }
+            i = i + 1;
+        }
+    }
+    return going;
+}

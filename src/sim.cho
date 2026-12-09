@@ -1,0 +1,231 @@
+edition 7;
+module sim;
+
+import calibration;
+import safety;
+import so101;
+
+// The arm in the trainer's machine (docs/sim.md; cancho-os docs/training.md 5.6, slice T6): one cycle of what
+// cancho-os does with a request, and what the servos then do. A cycle is the kernel's: the pose read in ticks, the
+// request judged by `safety.approve` from that pose, the approved goals written in ticks. A joint then follows
+// the goals written as stage 0 fitted it on the real left arm (cancho-os docs/stage0.md): five whole numbers a
+// joint, all arithmetic in quarter ticks.
+//
+// Pure: no capability, no clock, no random number. It is not the arm. Its error against the real one is stage
+// 0's held-out number and no smaller, and it knows one arm in one box on one evening.
+
+// The time between two cycles, as cancho-os's episode paces them.
+pub fn cycle_ms() -> [] int {
+    return 50;
+}
+
+// How many cycles of goals a state keeps: the longest delay a model may have.
+pub fn most_delay() -> [] int {
+    return 5;
+}
+
+// The places of a state: five positions in quarter ticks, then `most_delay()` cycles of five goals in ticks, the
+// newest first.
+pub fn state_size() -> [] int {
+    return so101.moving() + most_delay() * so101.moving();
+}
+
+// The left arm's own spans (the least and the most tick of each joint), as its servos answered on 2026-12-08.
+pub fn left_spans[&s](spans: &!s [int]) -> [] int {
+    if len(spans) < so101.moving() * 2 {
+        return -1;
+    }
+    spans[0] = 771;
+    spans[1] = 3065;
+    spans[2] = 428;
+    spans[3] = 2752;
+    spans[4] = 836;
+    spans[5] = 3053;
+    spans[6] = 896;
+    spans[7] = 3206;
+    spans[8] = 448;
+    spans[9] = 3648;
+    return 0;
+}
+
+// Stage 0's fit of the left arm, five numbers a joint: the delay in cycles, the gain in quarters, the most ticks
+// a cycle, the dead band in ticks, the offset in ticks (cancho-os docs/stage0.md, section 5).
+pub fn left_model[&m](model: &!m [int]) -> [] int {
+    if len(model) < so101.moving() * 5 {
+        return -1;
+    }
+    set_joint(model, 0, 3, 4, 12, 3, 0);
+    set_joint(model, 1, 3, 3, 12, 3, -3);
+    set_joint(model, 2, 3, 4, 12, 10, 12);
+    set_joint(model, 3, 3, 2, 16, 3, 0);
+    set_joint(model, 4, 3, 2, 16, 6, 0);
+    return 0;
+}
+
+fn set_joint[&m](model: &!m [int], j: int, d: int, k: int, v: int, b: int, o: int) -> [] int {
+    model[j * 5] = d;
+    model[j * 5 + 1] = k;
+    model[j * 5 + 2] = v;
+    model[j * 5 + 3] = b;
+    model[j * 5 + 4] = o;
+    return 0;
+}
+
+// Whether a model is one a state can run: a delay of 1 to `most_delay()`, nothing negative but the offset.
+pub fn model_ok[&m](model: &m [int]) -> [] bool {
+    if len(model) < so101.moving() * 5 {
+        return false;
+    }
+    var j = 0;
+    while j < so101.moving() {
+        if model[j * 5] < 1 || model[j * 5] > most_delay() {
+            return false;
+        }
+        if model[j * 5 + 1] < 0 || model[j * 5 + 2] < 0 || model[j * 5 + 3] < 0 {
+            return false;
+        }
+        j = j + 1;
+    }
+    return true;
+}
+
+// One cycle of one joint: where it is (quarter ticks) after a cycle spent going to `goal` (ticks). Further than
+// `b` ticks from the goal and its offset, it moves `k` quarters of what is over `b`, at most `v` ticks.
+pub fn joint_step(x: int, goal: int, k: int, v: int, b: int, o: int) -> [] int {
+    let e = (goal + o) * 4 - x;
+    var size = e;
+    if size < 0 {
+        size = 0 - size;
+    }
+    if size <= b * 4 {
+        return x;
+    }
+    var step = k * (size - b * 4) / 4;
+    if step > v * 4 {
+        step = v * 4;
+    }
+    if e > 0 {
+        return x + step;
+    }
+    return x - step;
+}
+
+// The tick a position in quarter ticks is read as: the nearest.
+pub fn read_of(x: int) -> [] int {
+    if x < 0 {
+        return 0;
+    }
+    return (x + 2) / 4;
+}
+
+// An arm standing still at `ticks`: every goal it remembers is the one that holds it there.
+pub fn reset[&s, &t, &m](state: &!s [int], ticks: &t [int], model: &m [int]) -> [] int {
+    if len(state) < state_size() || len(ticks) < so101.moving() || !model_ok(model) {
+        return -1;
+    }
+    var j = 0;
+    while j < so101.moving() {
+        state[j] = ticks[j] * 4;
+        var c = 0;
+        while c < most_delay() {
+            state[so101.moving() + c * so101.moving() + j] = ticks[j] - model[j * 5 + 4];
+            c = c + 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The mount of the left arm on the robot, as cancho-os's `arm.cho` has it.
+pub fn left_mount() -> [] safety.Mount {
+    return safety.Mount { x: -0.135, y: 0.123, z: 0.76, yaw_deg: 0.0 };
+}
+
+// What the kernel writes for a request, from a pose read in ticks: the rule (`safety.rule_ok()` when goals were
+// written), the goals in ticks into `goals`, the joint a refusal names into `joint`. As `arm.cycle_core` of
+// cancho-os: the limits are the spans' ends, the other arm is absent, the request is fresh.
+pub fn asked[&t, &r, &s, &g, &j](ticks: &t [int], request: &r [float], spans: &s [int], goals: &!g [int], joint: &!j [int]) -> [] int {
+    if len(ticks) < so101.moving() || len(request) < so101.moving() || len(spans) < so101.moving() * 2 || len(goals) < so101.moving() || len(joint) < 1 {
+        return safety.rule_joint();
+    }
+    joint[0] = -1;
+    region a {
+        let current = alloc_slice[a](so101.moving(), 0.0);
+        let limits = alloc_slice[a](so101.moving() * 2, 0.0);
+        let approved = alloc_slice[a](so101.moving(), 0.0);
+        let scale = alloc_slice[a](1, 0.0);
+        let other = alloc_slice[a](0, 0.0);
+        var j = 0;
+        while j < so101.moving() {
+            current[j] = calibration.degrees(ticks[j], spans[j * 2], spans[j * 2 + 1]);
+            limits[j * 2] = calibration.degrees(spans[j * 2], spans[j * 2], spans[j * 2 + 1]);
+            limits[j * 2 + 1] = calibration.degrees(spans[j * 2 + 1], spans[j * 2], spans[j * 2 + 1]);
+            j = j + 1;
+        }
+        let mount = left_mount();
+        var rule = safety.rule_ok();
+        borrow mount as &m in {
+            rule = safety.approve(request, current, limits, m, other, 0, cycle_ms(), approved, scale, joint);
+        }
+        if rule != safety.rule_ok() {
+            return rule;
+        }
+        j = 0;
+        while j < so101.moving() {
+            goals[j] = calibration.ticks_of_degrees(approved[j], spans[j * 2], spans[j * 2 + 1]);
+            j = j + 1;
+        }
+        return rule;
+    }
+}
+
+// One cycle. The pose is read (into `read`, ticks), the request judged from it, the goals written (into `goals`,
+// ticks; on a refusal nothing is written, and `goals` holds what the servos still have), and every joint moves
+// one cycle on. Answers the rule; `joint` is the joint a refusal names.
+pub fn cycle[&s, &r, &p, &m, &d, &g, &j](state: &!s [int], request: &r [float], spans: &p [int], model: &m [int], read: &!d [int], goals: &!g [int], joint: &!j [int]) -> [] int {
+    if len(state) < state_size() || len(read) < so101.moving() || len(goals) < so101.moving() || !model_ok(model) {
+        return safety.rule_joint();
+    }
+    let n = so101.moving();
+    var j = 0;
+    while j < n {
+        read[j] = read_of(state[j]);
+        goals[j] = state[n + j];
+        j = j + 1;
+    }
+    var rule = safety.rule_ok();
+    region a {
+        let written = alloc_slice[a](n, 0);
+        rule = asked(read, request, spans, written, joint);
+        if rule == safety.rule_ok() {
+            j = 0;
+            while j < n {
+                goals[j] = written[j];
+                j = j + 1;
+            }
+        }
+    }
+    // the goals remembered grow one cycle older, and this cycle's are the newest
+    var c = most_delay() - 1;
+    while c > 0 {
+        j = 0;
+        while j < n {
+            state[n + c * n + j] = state[n + (c - 1) * n + j];
+            j = j + 1;
+        }
+        c = c - 1;
+    }
+    j = 0;
+    while j < n {
+        state[n + j] = goals[j];
+        j = j + 1;
+    }
+    // each joint goes to the goal written `d` cycles before the cycle it will next be read at
+    j = 0;
+    while j < n {
+        let d = model[j * 5];
+        state[j] = joint_step(state[j], state[n + (d - 1) * n + j], model[j * 5 + 1], model[j * 5 + 2], model[j * 5 + 3], model[j * 5 + 4]);
+        j = j + 1;
+    }
+    return rule;
+}
