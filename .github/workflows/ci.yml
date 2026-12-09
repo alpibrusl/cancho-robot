@@ -199,7 +199,7 @@ jobs:
 
       - name: Build the simulator's driver (docs/sim.md)
         working-directory: robot
-        run: ../cancho/target/release/cancho build --std tests/sim_driver.cho src/sim.cho src/safety.cho src/kinematics.cho src/so101.cho src/calibration.cho -o build/sim_driver
+        run: ../cancho/target/release/cancho build --std tests/sim_driver.cho src/sim.cho src/ik.cho src/safety.cho src/kinematics.cho src/so101.cho src/calibration.cho -o build/sim_driver
 
       - name: The simulator's cycle against arithmetic written apart from it (seven checks; a real arm's episodes are a local run)
         working-directory: robot
@@ -209,7 +209,7 @@ jobs:
 
       - name: The simulator's authority is within its ceiling (standard input and output)
         working-directory: robot
-        run: python3 tests/authority_check.py ../cancho/target/release/cancho authority/sim_driver.ceiling tests/sim_driver.cho src/sim.cho src/safety.cho src/kinematics.cho src/so101.cho src/calibration.cho
+        run: python3 tests/authority_check.py ../cancho/target/release/cancho authority/sim_driver.ceiling tests/sim_driver.cho src/sim.cho src/ik.cho src/safety.cho src/kinematics.cho src/so101.cho src/calibration.cho
 
       - name: Build `reach`, the first task's baselines, and hold it to its ceiling (arguments, the console, the heap)
         working-directory: robot
@@ -217,8 +217,20 @@ jobs:
           ../cancho/target/release/cancho build --std tools/reach.cho src/reach.cho src/sim.cho src/ik.cho src/kinematics.cho src/so101.cho src/calibration.cho src/safety.cho -o build/reach
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/reach.ceiling tools/reach.cho src/reach.cho src/sim.cho src/ik.cho src/kinematics.cho src/so101.cho src/calibration.cho src/safety.cho
 
-      - name: The first task and its baselines (seven checks; the order of the four policies, the same run twice, speed)
+      - name: The first task and its baselines (eight checks; the order of the five policies, the same run twice, speed)
         working-directory: robot
         run: |
           python3 tests/reach_check.py build/reach | tee /tmp/reach.txt
-          test "$(grep -c '^ok' /tmp/reach.txt)" = 7
+          test "$(grep -c '^ok' /tmp/reach.txt)" = 8
+
+      - name: Build `reach_env`, the first task behind a pipe, and hold it to its ceiling (arguments, standard input and output, the heap)
+        working-directory: robot
+        run: |
+          ../cancho/target/release/cancho build --std tools/reach_env.cho src/reach.cho src/sim.cho src/ik.cho src/kinematics.cho src/so101.cho src/calibration.cho src/safety.cho -o build/reach_env
+          python3 tests/authority_check.py ../cancho/target/release/cancho authority/reach_env.ceiling tools/reach_env.cho src/reach.cho src/sim.cho src/ik.cho src/kinematics.cho src/so101.cho src/calibration.cho src/safety.cho
+
+      - name: What a trainer is given through the pipe is what `reach` scores, and the model it is given is used (six checks)
+        working-directory: robot
+        run: |
+          python3 tests/reach_env_check.py build/reach_env build/reach | tee /tmp/reach_env.txt
+          test "$(grep -c '^ok' /tmp/reach_env.txt)" = 6

@@ -14,7 +14,8 @@ import so101;
 //     reach <policy> <seed> <envs>
 //
 // Environment i begins with seed + i. The policies: `still` asks for nothing; `push` asks for the most in every
-// joint, every cycle; `random` draws each number from its own seeded generator; `scripted` solves the inverse
+// joint, every cycle; `jam` the least in every joint, which from the rest pose the safety core refuses (a PPO run
+// found it: an episode that ends on refusals must not pay better than one that tries); `random` draws each number from its own seeded generator; `scripted` solves the inverse
 // kinematics for the target from where the arm is read, every cycle, and asks for the step toward the solution.
 // One line:
 //
@@ -102,7 +103,7 @@ fn scripted[&o, &l, &c](seen: &o [float], limits: &l [float], action: &!c [float
 
 fn run[&h, &i, &g](heap: &!h Heap, io: &!i Io, args: &g Args) -> [heap, io_write, args] int {
     if arg_count(args) != 4 {
-        say(io, "usage: reach still|push|random|scripted <seed> <envs>\n");
+        say(io, "usage: reach still|push|jam|random|scripted <seed> <envs>\n");
         return 2;
     }
     let name = arg(args, 1);
@@ -119,10 +120,13 @@ fn run[&h, &i, &g](heap: &!h Heap, io: &!i Io, args: &g Args) -> [heap, io_write
     if same(name, "scripted") {
         policy = 3;
     }
+    if same(name, "jam") {
+        policy = 4;
+    }
     let seed = number(arg(args, 2));
     let envs = number(arg(args, 3));
     if policy < 0 || seed < 0 || envs < 1 || envs > 100000 {
-        say(io, "reach: a policy of still, push, random or scripted; a seed; 1 to 100000 environments\n");
+        say(io, "reach: a policy of still, push, jam, random or scripted; a seed; 1 to 100000 environments\n");
         return 2;
     }
     // the environments are on the heap: a region holds 64 KiB, which is a few dozen of them
@@ -182,6 +186,9 @@ fn go[&i, &t, &w, &f, &c, &u, &d](io: &!i Io, name: &t [byte], policy: int, seed
                     var a = 0.0;
                     if policy == 1 {
                         a = 1.0;
+                    }
+                    if policy == 4 {
+                        a = -1.0;
                     }
                     if policy == 2 {
                         draws[i] = (draws[i] * 1103515245 + 12345) % 2147483648;

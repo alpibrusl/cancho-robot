@@ -1,5 +1,8 @@
 edition 7;
 import std.io;
+import calibration;
+import ik;
+import kinematics;
 import sim;
 
 // A test driver for `tests/differential_sim.py`: `sim` behind a pipe. It begins as the left arm (its spans, stage
@@ -10,6 +13,8 @@ import sim;
 //     goal <5 ticks read> <5 request>     what the kernel writes, nothing moved            -> <rule> <joint> <5 goals>
 //     reset <5 ticks>                     an arm standing still there                      -> ok
 //     step <5 request>                    one cycle                                        -> <rule> <joint> <5 read> <5 goals>
+//     where <5 ticks>                     the gripper, in the arm's frame                  -> <x> <y> <z> micrometres
+//     solve <5 mdeg> <3 um>               the inverse kinematics from there to that point  -> <status> <5 mdeg>
 //
 // Standard input and output, nothing else.
 
@@ -148,6 +153,53 @@ fn answer[&i, &l, &s, &m, &p](io: &!i Io, line: &l [byte], state: &!s [int], mod
                 return say(io, "bad");
             }
             return say(io, "ok");
+        }
+        if is(line, w0, w1, "where") {
+            let degrees = alloc_slice[a](5, 0.0);
+            let pose = alloc_slice[a](16, 0.0);
+            while k < 5 {
+                degrees[k] = calibration.degrees(number(line, 1 + k, span), spans[k * 2], spans[k * 2 + 1]);
+                k = k + 1;
+            }
+            if kinematics.forward(degrees, pose) != 0 {
+                return say(io, "bad");
+            }
+            let at = alloc_slice[a](3, 0);
+            at[0] = truncate(pose[3] * 1000000.0);
+            at[1] = truncate(pose[7] * 1000000.0);
+            at[2] = truncate(pose[11] * 1000000.0);
+            numbers(io, at);
+            io.newline(io);
+            return 0;
+        }
+        if is(line, w0, w1, "solve") {
+            let current = alloc_slice[a](5, 0.0);
+            let target = alloc_slice[a](3, 0.0);
+            let solution = alloc_slice[a](5, 0.0);
+            let limits = alloc_slice[a](10, 0.0);
+            let error_m = alloc_slice[a](1, 0.0);
+            let iterations = alloc_slice[a](1, 0);
+            while k < 5 {
+                current[k] = float_of(number(line, 1 + k, span)) / 1000.0;
+                limits[k * 2] = calibration.degrees(spans[k * 2], spans[k * 2], spans[k * 2 + 1]);
+                limits[k * 2 + 1] = calibration.degrees(spans[k * 2 + 1], spans[k * 2], spans[k * 2 + 1]);
+                k = k + 1;
+            }
+            k = 0;
+            while k < 3 {
+                target[k] = float_of(number(line, 6 + k, span)) / 1000000.0;
+                k = k + 1;
+            }
+            let status = ik.solve(current, target, solution, limits, error_m, iterations);
+            io.print_int(io, status);
+            k = 0;
+            while k < 5 {
+                putchar(io, ' ');
+                io.print_int(io, truncate(solution[k] * 1000.0));
+                k = k + 1;
+            }
+            io.newline(io);
+            return 0;
         }
         if is(line, w0, w1, "step") {
             while k < 5 {
