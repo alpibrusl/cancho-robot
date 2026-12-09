@@ -3,16 +3,18 @@ module policy;
 
 import std.math;
 
-// The reach policy's network (cancho-os docs/policy.md, D1): eight numbers seen, two hidden layers of 64 with tanh,
-// five actions. Pure: weights and an observation in, an action out. The weights are torch's, in its order: the first
-// layer's 64 x 8 (a row an output), its 64 biases, the second's 64 x 64 and 64, the last's 5 x 64 and 5.
+// The reach policy's network (cancho-os docs/policy.md, D1 and D8): thirteen numbers seen, two hidden layers of 64
+// with tanh, five actions. Pure: weights and an observation in, an action out. The weights are torch's, in its order:
+// the first layer's 64 x 13 (a row an output), its 64 biases, the second's 64 x 64 and 64, the last's 5 x 64 and 5.
 //
-// What it is given: the five joints in degrees, then the target less the gripper in metres (`reach.observe`). It
-// scales them as the trainer did (cancho-rl scripts/c1_reach_ppo.py, SCALE): degrees by 0.01, metres by 10. The action
-// is the network's output as it is, each to be read as a fraction of 4 degrees (`reach.step` clips it to -1..1).
+// What it is given: the five joints in degrees, the target less the gripper in metres (`reach.observe`), then each
+// joint's request held less its reading, in degrees (D8: the arm follows a request cycles late, and a network that
+// does not see what it asked for swings past). It scales them as the trainer did (cancho-rl scripts/c1_reach_ppo.py,
+// SCALE and `Held`): degrees by 0.01, metres by 10. The action is the network's output as it is, each to be read as a
+// fraction of 4 degrees (`reach.step` clips it to -1..1).
 
 pub fn observed() -> [] int {
-    return 8;
+    return 13;
 }
 
 pub fn hidden() -> [] int {
@@ -23,17 +25,17 @@ pub fn actions() -> [] int {
     return 5;
 }
 
-// How many weights a file holds: 5,061.
+// How many weights a file holds: 5,381.
 pub fn weights() -> [] int {
     let h = hidden();
     return h * observed() + h + h * h + h + actions() * h + actions();
 }
 
 fn scale(i: int) -> [] float {
-    if i < 5 {
-        return 0.01;
+    if i >= 5 && i < 8 {
+        return 10.0;
     }
-    return 10.0;
+    return 0.01;
 }
 
 // One layer: out[r] = bias[r] + sum over c of w[r * n_in + c] * x[c], in that order, then tanh if `bent`.

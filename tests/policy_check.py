@@ -33,12 +33,12 @@ def f(b):
 
 
 lines = open(os.path.join(folder, "weights.txt")).read().split("\n")
-if not lines[0].startswith("policy 8 64 64 5 tanh"):
+if not lines[0].startswith("policy 13 64 64 5 tanh"):
     fail("weights.txt does not begin with its shape")
 weights = [w for w in lines[1:] if w]
 inputs = open(os.path.join(folder, "inputs.txt")).read()
 expected = [[f(x) for x in l.split()] for l in open(os.path.join(folder, "expected.txt")) if l.strip()]
-if len(weights) != 5061 or len(expected) != 1000:
+if len(weights) != 5381 or len(expected) != 1000:
     fail("the folder holds %d weights and %d expected lines" % (len(weights), len(expected)))
 
 
@@ -81,7 +81,7 @@ ok("the 5,000 actions as sent are torch's (%d within 1e-9 of a boundary, not cou
 ws = list(weights); ws[0] = str(int(ws[0]) ^ 1)
 if run(ws)[1] == got:
     fail("weight 0 changed in its last bit and every action stayed the same bits: the driver does not use it")
-ws = list(weights); ws[5061 - 7] = str(int(ws[5061 - 7]) ^ (1 << 63))
+ws = list(weights); ws[5381 - 7] = str(int(ws[5381 - 7]) ^ (1 << 63))
 if worst(run(ws)[1]) <= BOUND:
     fail("a last layer's weight changed in sign and every action stayed within the bound")
 ok("a weight changed in its last bit changes an action's bits, and a last layer's weight in sign moves one past the bound")

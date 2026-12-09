@@ -3,7 +3,7 @@ import std.io;
 import policy;
 
 // A test driver for `tests/policy_check.py`: `policy.act` behind a pipe. Standard input is whole numbers, each a
-// float's 64 bits (`bits_of`), separated by spaces or new lines: first the 5,061 weights, then eight numbers an
+// float's 64 bits (`bits_of`), separated by spaces or new lines: first the 5,381 weights, then thirteen numbers an
 // observation. For each observation, one line of the five actions' bits. Nothing else is read or written.
 
 fn say[&i, &t](io: &!i Io, text: &t [byte]) -> [io_write] int {
