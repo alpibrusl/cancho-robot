@@ -211,6 +211,14 @@ jobs:
         working-directory: robot
         run: python3 tests/authority_check.py ../cancho/target/release/cancho authority/sim_driver.ceiling tests/sim_driver.cho src/sim.cho src/ik.cho src/safety.cho src/kinematics.cho src/so101.cho src/calibration.cho
 
+      - name: The policy network against torch's (cancho-os docs/policy.md, D4; four checks) and its ceiling
+        working-directory: robot
+        run: |
+          ../cancho/target/release/cancho build --std tests/policy_driver.cho src/policy.cho -o build/policy_driver
+          python3 tests/policy_check.py build/policy_driver | tee /tmp/policy.txt
+          test "$(grep -c '^ok' /tmp/policy.txt)" = 4
+          python3 tests/authority_check.py ../cancho/target/release/cancho authority/policy_driver.ceiling tests/policy_driver.cho src/policy.cho
+
       - name: Build `reach`, the first task's baselines, and hold it to its ceiling (arguments, the console, the heap)
         working-directory: robot
         run: |
