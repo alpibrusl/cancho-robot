@@ -8,8 +8,10 @@ import so101;
 // `reach_env` -- the first task behind a pipe, for a trainer that is another program (docs/sim.md, section 7;
 // cancho-rl's C1): `envs` environments of `src/reach.cho`, stepped together, each begun again when it ends.
 //
-//     reach_env <envs> <seed>
+//     reach_env <envs> <seed> [<25 numbers: a model>]
 //
+// The joints are `sim.left_model`'s unless a model is given: delay, gain, most ticks, dead band and offset of each
+// joint in turn, as `sim` takes them, so that a trainer can try a candidate fit before it is put in the source.
 // Environment i begins with seed + i; each time one ends it begins again with the next seed not yet used, so a run
 // is its arguments and the actions it is given, and nothing else. It first prints
 //
@@ -44,6 +46,22 @@ fn number[&s](s: &s [byte]) -> [] int {
     }
     if len(s) == 0 {
         return -1;
+    }
+    return v;
+}
+
+// A whole number that may be negative; a word that is not one gives -1000000, which the caller refuses.
+fn signed[&s](s: &s [byte]) -> [] int {
+    if len(s) > 1 && int_of(s[0]) == '-' {
+        let v = number(s[1..len(s)]);
+        if v < 0 {
+            return -1000000;
+        }
+        return 0 - v;
+    }
+    let v = number(s);
+    if v < 0 {
+        return -1000000;
     }
     return v;
 }
@@ -110,13 +128,17 @@ fn observation[&i, &w, &f, &p](io: &!i Io, whole: &w [int], real: &f [float], e:
     return 0;
 }
 
-fn go[&i, &w, &f, &c](io: &!i Io, envs: int, seed: int, whole: &!w [int], real: &!f [float], actions: &!c [float]) -> [io_read, io_write] int {
+fn go[&i, &w, &f, &c, &g](io: &!i Io, envs: int, seed: int, whole: &!w [int], real: &!f [float], actions: &!c [float], given: &g [int]) -> [io_read, io_write] int {
     region r {
         let model = alloc_slice[r](25, 0);
         let spans = alloc_slice[r](10, 0);
         let rule = alloc_slice[r](1, 0);
         let value = alloc_slice[r](1, 0);
-        sim.left_model(model);
+        var m = 0;
+        while m < len(model) {
+            model[m] = given[m];
+            m = m + 1;
+        }
         sim.left_spans(spans);
         var following = seed;
         say(io, "envs ");
@@ -177,8 +199,8 @@ fn go[&i, &w, &f, &c](io: &!i Io, envs: int, seed: int, whole: &!w [int], real: 
 }
 
 fn run[&h, &i, &g](heap: &!h Heap, io: &!i Io, args: &g Args) -> [heap, io_read, io_write, args] int {
-    if arg_count(args) != 3 {
-        say(io, "usage: reach_env <envs> <seed>\n");
+    if arg_count(args) != 3 && arg_count(args) != 3 + 25 {
+        say(io, "usage: reach_env <envs> <seed> [<25 numbers: a model>]\n");
         return 2;
     }
     let envs = number(arg(args, 1));
@@ -195,7 +217,31 @@ fn run[&h, &i, &g](heap: &!h Heap, io: &!i Io, args: &g Args) -> [heap, io_read,
     borrow mut whole as &!w in {
         borrow mut real as &!f in {
             borrow mut actions as &!c in {
-                status = go(io, envs, seed, contents(w), contents(f), contents(c));
+                region r {
+                    let model = alloc_slice[r](25, 0);
+                    sim.left_model(model);
+                    if arg_count(args) == 3 + 25 {
+                        var k = 0;
+                        while k < 25 {
+                            model[k] = signed(arg(args, 3 + k));
+                            k = k + 1;
+                        }
+                    }
+                    var words = true;
+                    var q = 0;
+                    while q < 25 {
+                        if model[q] == -1000000 {
+                            words = false;
+                        }
+                        q = q + 1;
+                    }
+                    if words && sim.model_ok(model) {
+                        status = go(io, envs, seed, contents(w), contents(f), contents(c), model);
+                    } else {
+                        say(io, "reach_env: the model is not one (sim.model_ok)\n");
+                        status = 2;
+                    }
+                }
             }
         }
     }

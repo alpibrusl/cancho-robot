@@ -60,18 +60,17 @@ six refusals. The board is an aarch64 kernel and this a program on a Mac; the ar
 readings held against the arm's one second after each change of a goal. The ratio is to the error of the model that
 says a joint is at its goal at once; stage 0's pass is under 0.5.
 
-| episode | cycles | box | worst joint's ratio | |
+| episode | cycles | box | worst joint's ratio, stage 0's model | the model now (section 8) |
 |---|---|---|---|---|
-| W2 | 1,966 | working | 0.34 | the fit was made on it |
-| W3 | 1,976 | working | 0.32 | the fit was made on it |
-| W4 | 1,964 | working | **0.39** | held out |
-| W1 | 566 | working | 0.60 | held out; short, 52 to 72 windows a joint |
-| S4 | 1,932 | near rest | 0.64 | held out; stage 0 does not pass there either |
+| W2 | 1,966 | working | 0.34 | 0.52 |
+| W3 | 1,976 | working | 0.32 | 0.42 |
+| W4 | 1,964 | working | **0.39** | **0.52** |
+| S4 | 1,932 | near rest | 0.64 | 0.64 |
 
-W4 is the number to read: over a hundred seconds with nothing of the arm but its first reading, every joint stays
-under half of the at-once error. It is worse than stage 0's own 0.32 on the same episode, as it should be: there the
-model was started again eight cycles before each window. Near the rest pose, where joints 2 and 3 stand at their
-limits, the model is not good, and the task of section 4 begins there.
+W4 is held out by both fits. Over a hundred seconds with nothing of the arm but its first reading, stage 0's model
+kept every joint under half of the at-once error; the model now, fitted for reaches, is just over it on small moves
+one joint at a time, and stage 0's own criterion (eight cycles before each window) still passes at 0.22. The model
+now was chosen because on reaches, every joint at once, it is the better one (section 8).
 
 The episodes are not in this repository; whether they go in is the owner's to say.
 
@@ -142,3 +141,24 @@ three times from the rest pose, and ended at its third cycle. The task now charg
 and `reach jam` is that policy as a baseline. On the fixed task both seeds end 8 mm from the target on average,
 against inverse kinematics' 13 mm, within a centimetre about 140 times of 200 against about 100, and are never
 refused. That is a policy in the simulator; what it does on the arm is cancho-os's T8 and T9.
+
+## 8. Against the real arm on reaches, and the loop
+
+`tests/reach_real.py build/sim_driver <episode> <targets>` takes a reach episode and its targets (cancho-rl's
+`scripts/c1_reach_plan.py` makes the plan from a policy's simulated requests, open loop, and writes both) and says, at
+the cycle each target's requests end, how far the real gripper is from it, how far the simulator's is with the same
+plan, and how far the two are apart. `sim_driver where` and `solve` are the forward and inverse kinematics it and the
+plan maker ask.
+
+On 2026-12-09, 14 runs of six targets each on the real left arm, never refused. Stage 0's model put the simulated
+gripper 5.7 mm from the real one on runs it had not seen. Fitted again with two of those runs added (`build/fit` of
+cancho-os, W4 held out), the model now in `sim.left_model` puts it 3.2 to 3.7 mm away on the others.
+
+That fit was one round of a loop: measure the policy on the arm, fit the model, train again on the simulator with it,
+measure the new policy on the same targets. Round 1 by hand, on 24 targets: the policy trained on stage 0's model
+ended 9.2 mm from them on the arm (14 within a centimetre), the one trained on this model 6.1 mm (21), inverse
+kinematics 14.8 mm (8). cancho-os's `train/round.sh` is one round as a script, with a gate on each change. `reach_env`
+takes a model as 25 numbers after its seed, so a candidate is trained on before it is put in the source.
+
+All of it is open loop: the arm is given the policy's requests, it does not answer the arm. Closed loop is cancho-os's
+T8.

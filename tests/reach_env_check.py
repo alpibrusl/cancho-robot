@@ -7,7 +7,8 @@ another program is given must be what `tools/reach.cho` scores.
 What it holds: asked for nothing, 200 environments give `reach still`'s line to the last digit (the cycles, the
 return in thousandths, the distance left in micrometres, the refusals); pushing every joint to its most gives
 `reach push`'s; the same seed and actions give the same bytes; an ended environment begins again at once, with
-the next seed; a token that is not a whole number and a bad command line each end 2.
+the next seed; a token that is not a whole number and a bad command line each end 2; a model given as 25 numbers
+that is `sim.left_model` gives the same bytes as none, another gives others, and one that is not a model ends 2.
 
 Prints one `ok` line a check and ends 0, or says what failed and ends 1.
 """
@@ -111,7 +112,22 @@ def main():
         if subprocess.run([env] + args, capture_output=True).returncode != 2:
             fail("the command line %r did not end 2" % args)
     ok("a token that is not a whole number and a bad command line each end 2")
-    print("5 checks")
+
+    # the model in the source, written out here apart from it; and stage 0's first fit, which differs from it
+    here = "3 4 12 3 0 3 3 16 6 -6 2 2 16 10 12 3 4 12 3 0 3 3 20 10 0".split()
+    first = "3 4 12 3 0 3 3 12 3 -3 3 4 12 10 12 3 2 16 3 0 3 2 16 6 0".split()
+
+    def with_model(model):
+        return subprocess.run([env, "3", "7"] + model, input=acts, capture_output=True, text=True)
+    if with_model(here).stdout != a.stdout:
+        fail("the model given as sim.left_model's numbers answers otherwise than no model")
+    if with_model(first).stdout == a.stdout:
+        fail("another model gave the same answers: the model given is not used")
+    for bad in (here[:5] + ["x"] + here[6:], ["0"] + here[1:], here[:24]):
+        if with_model(bad).returncode != 2:
+            fail("the model %r did not end 2" % bad)
+    ok("a model given is the one used: sim.left_model's gives the same bytes as none, another does not, a bad one ends 2")
+    print("6 checks")
     return 0
 
 
