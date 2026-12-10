@@ -90,6 +90,6 @@ out = "build/fitcam"
 
 [[bin]]
 name = "poses"
-sources = ["tools/poses"]
+sources = ["src/safety", "src/kinematics", "src/so101", "tools/poses"]
 std = true
 out = "build/poses"

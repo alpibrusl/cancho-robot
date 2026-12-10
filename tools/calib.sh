@@ -26,7 +26,20 @@ mkdir -p "$OUT"
 log() { echo "$*" | tee -a "$OUT/log.txt"; }
 # shellcheck disable=SC2086
 board() { ssh ${SSH_OPTS:-} "$BOARD" "$1" < /dev/null 2> /dev/null | tr -d '\r'; }
-look() { ssh "$PI5" "SPOT=\$HOME/spot/spot sh \$HOME/spot/look.sh $COLOUR" < /dev/null 2> /dev/null; }
+look1() { ssh "$PI5" "SPOT=\$HOME/spot/spot sh \$HOME/spot/look.sh $COLOUR" < /dev/null 2> /dev/null; }
+# Five looks and the median of their centres, as one `spot <count> <x> <y>` line (the count the median's too); the
+# last look's line when fewer than three found the marker. One look's centre moves by a pixel in lamplight
+# (2026-12-10: 1.03, 1.93 and 3.00 pixels between two looks with nothing moving); the median of five does not.
+look() {
+  ls=""
+  for _ in 1 2 3 4 5; do ls="$ls$(look1)
+"; done
+  echo "$ls" | awk '
+    $1 == "spot" { n++; c[n] = $2; x[n] = $3; y[n] = $4 }
+    $1 != "" { last = $0 }
+    function median(a,   i, j, t) { for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (a[j] < a[i]) { t = a[i]; a[i] = a[j]; a[j] = t } return a[int((n + 1) / 2)] }
+    END { if (n >= 3) printf "spot %d %d %d\n", median(c), median(x), median(y); else print last }'
+}
 # The five angles in thousandths of a degree, as `arm pose` prints them, or nothing.
 angles() { board "arm pose" | awk '/^joint [1-5]:/ { printf "%s ", $3 }' | sed 's/ $//'; }
 

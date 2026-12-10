@@ -9,6 +9,10 @@ rest pose and box:
   shape       only `step` lines of five whole numbers and `look` lines
   same        the same arguments give the same bytes; another seed gives other bytes
   spread      over the twenty seeds, every joint's looks reach both thirds of its box's ends
+  workspace   every step of the twenty walks, and of seed 7 from where the arm was on 2026-12-10, keeps the gripper
+              9 mm or more inside the safety core's workspace bound (x 0.05..0.45, y -0.35..0.35, z -0.30..0.50 m,
+              forward kinematics from the URDF, tests/fitcam_check.py's)
+  outside     a box of one pose whose gripper is over the base: exit 3 and no step
   refused     a count of 0, a count of 101, a box whose least is over its most, a word that is not a number, and
               too few arguments: exit 2 and no step
 
@@ -16,9 +20,20 @@ Usage:  python3 tests/poses_check.py build/poses
 """
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fitcam_check import forward  # noqa: E402
 
 REST = [4, -101, 96, -95, 8]
 BOX = [-3, 18, -102, -80, 75, 97, -95, -74, -20, 40]
+BOUND = [(0.05, 0.45), (-0.35, 0.35), (-0.30, 0.50)]
+
+
+def room(q):
+    """How far the gripper at angles q is inside the workspace bound, in metres (negative: outside)."""
+    p = forward(q)[:3, 3]
+    return min(min(p[i] - lo, hi - p[i]) for i, (lo, hi) in enumerate(BOUND))
 
 
 def run(tool, args):
@@ -35,6 +50,7 @@ def main():
         print(("ok   " if ok else "FAIL ") + name + ": " + detail)
 
     steps_ok = looks_ok = back_ok = shape_ok = True
+    least_room = 1.0
     biggest = 0
     seen = [[] for _ in range(5)]
     for seed in range(20):
@@ -51,6 +67,7 @@ def main():
                 if max(abs(a - b) for a, b in zip(q, at)) > 4:
                     steps_ok = False
                 at = q
+                least_room = min(least_room, room(q))
                 last = "step"
             elif w and w[0] == "look" and len(w) == 2 and w[1].isdigit():
                 looks.append(int(w[1]))
@@ -80,6 +97,16 @@ def main():
         if not (min(seen[k]) < lo + third and max(seen[k]) > hi - third):
             spread = False
     check("spread", spread, " ".join(f"{min(s)}..{max(s)}" for s in seen))
+
+    code, out = run(tool, [7, 30, 6, -100, 93, -85, -7] + BOX)
+    for line in out.splitlines():
+        w = line.split()
+        if w[0] == "step":
+            least_room = min(least_room, room([int(x) for x in w[1:]]))
+    check("workspace", code == 0 and least_room >= 0.009, f"the gripper at least {least_room * 1000:.1f} mm inside")
+
+    code, out = run(tool, [1, 5] + REST + [5, 5, -95, -95, 78, 78, -93, -93, 15, 15])
+    check("outside", code == 3 and "step" not in out, f"exit {code}")
 
     bad = [
         [1, 0] + REST + BOX,
