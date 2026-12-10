@@ -1,0 +1,246 @@
+edition 7;
+
+import std.io;
+import camfit;
+
+// `fitcam` -- where the front camera is, from where it saw the marker on the gripper (cancho-os
+// docs/camera-reach.md, C2; the fit is `src/camfit.cho`).
+//
+//     fitcam  < rows
+//
+// A row is eight whole numbers (any white space between them): 1 to fit on it or 2 to hold it out, the five joint
+// angles in thousandths of a degree as `arm pose` prints them, and the marker's x and y in thousandths of a pixel as
+// spot prints them. At most 200 rows. It prints
+//
+//     offset <x> <y> <z>                   the marker in gripper_frame_link, micrometres
+//     projection <12 numbers>              P row-major, metres to pixels, scaled so its largest entry is 10^9
+//     fit <n> <mean> <most>                the rows fitted on: the error in thousandths of a pixel
+//     held <n> <mean> <most>               the rows held out
+//     row <i> <1|2> <x> <y> <error>        each row in order: where the model puts the marker, thousandths
+//
+// or, with nothing else, `refused rows <n>` (fewer than eight rows to fit on; exit 1), `refused alike` (the rows do not
+// fix a camera; exit 1), or `refused shape` (a token that is not a whole number, a row cut short, a first number not 1
+// or 2, more than 200 rows; exit 2). Standard input and the console, nothing else.
+
+fn most_rows() -> [] int {
+    return 200;
+}
+
+fn say[&i, &t](io: &!i Io, text: &t [byte]) -> [io_write] int {
+    return io.write_all(io, text);
+}
+
+fn rounded(x: float) -> [] int {
+    if x < 0.0 {
+        return 0 - truncate(0.5 - x);
+    }
+    return truncate(x + 0.5);
+}
+
+// The next whole number of the input into `value[0]`. 1, 0 at the end of the input, -1 at a token that is not one.
+fn next[&i, &v](io: &!i Io, value: &!v [int]) -> [io_read] int {
+    var c = getchar(io);
+    while c == ' ' || c == '\n' || c == '\r' || c == '\t' {
+        c = getchar(io);
+    }
+    if c < 0 {
+        return 0;
+    }
+    var negative = false;
+    if c == '-' {
+        negative = true;
+        c = getchar(io);
+    }
+    var digits = 0;
+    var v = 0;
+    while c >= '0' && c <= '9' {
+        if v < 1000000000 {
+            v = v * 10 + (c - '0');
+        }
+        digits = digits + 1;
+        c = getchar(io);
+    }
+    if digits == 0 || digits > 9 || !(c < 0 || c == ' ' || c == '\n' || c == '\r' || c == '\t') {
+        return -1;
+    }
+    if negative {
+        v = 0 - v;
+    }
+    value[0] = v;
+    return 1;
+}
+
+fn sqrt_of(x: float) -> [] float {
+    return sqrt(x);
+}
+
+fn run[&i](io: &!i Io) -> [io_read, io_write] int {
+    var status = 0;
+    region r {
+        let rows = alloc_slice[r](most_rows() * camfit.row_size(), 0.0);
+        let role = alloc_slice[r](most_rows(), 0);
+        let all = alloc_slice[r](most_rows() * camfit.row_size(), 0.0);
+        let value = alloc_slice[r](1, 0);
+        var count = 0;
+        var fitted = 0;
+        var reading = true;
+        var shape = true;
+        while reading {
+            let got = next(io, value);
+            if got == 0 {
+                reading = false;
+            } else if got < 0 || count >= most_rows() || value[0] != 1 && value[0] != 2 {
+                shape = false;
+                reading = false;
+            } else {
+                role[count] = value[0];
+                var k = 0;
+                while k < 7 && shape {
+                    if next(io, value) != 1 {
+                        shape = false;
+                    } else {
+                        all[count * 7 + k] = float_of(value[0]) / 1000.0;
+                    }
+                    k = k + 1;
+                }
+                if shape {
+                    k = 0;
+                    while k < 7 {
+                        if role[count] == 1 {
+                            rows[fitted * 7 + k] = all[count * 7 + k];
+                        }
+                        k = k + 1;
+                    }
+                    if role[count] == 1 {
+                        fitted = fitted + 1;
+                    }
+                    count = count + 1;
+                } else {
+                    reading = false;
+                }
+            }
+        }
+        if !shape {
+            say(io, "refused shape\n");
+            status = 2;
+        } else if fitted < camfit.fewest() {
+            say(io, "refused rows ");
+            io.print_int(io, fitted);
+            io.newline(io);
+            status = 1;
+        } else {
+            let model = alloc_slice[r](camfit.model_size(), 0.0);
+            let got = camfit.fit(rows, fitted, model);
+            if got != 0 {
+                say(io, "refused alike\n");
+                status = 1;
+            } else {
+                say(io, "offset");
+                var k = 12;
+                while k < 15 {
+                    say(io, " ");
+                    io.print_int(io, rounded(model[k] * 1000000.0));
+                    k = k + 1;
+                }
+                io.newline(io);
+                say(io, "projection");
+                k = 0;
+                while k < 12 {
+                    say(io, " ");
+                    io.print_int(io, rounded(model[k] * 1000000000.0));
+                    k = k + 1;
+                }
+                io.newline(io);
+                let at = alloc_slice[r](2, 0.0);
+                let angles = alloc_slice[r](5, 0.0);
+                let err = alloc_slice[r](most_rows(), 0.0);
+                let px = alloc_slice[r](most_rows() * 2, 0.0);
+                var i = 0;
+                while i < count {
+                    k = 0;
+                    while k < 5 {
+                        angles[k] = all[i * 7 + k];
+                        k = k + 1;
+                    }
+                    if camfit.project(model, angles, at) == 0 {
+                        px[i * 2] = at[0];
+                        px[i * 2 + 1] = at[1];
+                        let dx = at[0] - all[i * 7 + 5];
+                        let dy = at[1] - all[i * 7 + 6];
+                        err[i] = sqrt_of(dx * dx + dy * dy);
+                    } else {
+                        err[i] = 1000000.0;
+                    }
+                    i = i + 1;
+                }
+                var which = 1;
+                while which <= 2 {
+                    var n = 0;
+                    var sum = 0.0;
+                    var most = 0.0;
+                    i = 0;
+                    while i < count {
+                        if role[i] == which {
+                            n = n + 1;
+                            sum = sum + err[i];
+                            if err[i] > most {
+                                most = err[i];
+                            }
+                        }
+                        i = i + 1;
+                    }
+                    if which == 1 {
+                        say(io, "fit ");
+                    } else {
+                        say(io, "held ");
+                    }
+                    io.print_int(io, n);
+                    say(io, " ");
+                    if n > 0 {
+                        io.print_int(io, rounded(sum / float_of(n) * 1000.0));
+                    } else {
+                        io.print_int(io, 0);
+                    }
+                    say(io, " ");
+                    io.print_int(io, rounded(most * 1000.0));
+                    io.newline(io);
+                    which = which + 1;
+                }
+                i = 0;
+                while i < count {
+                    say(io, "row ");
+                    io.print_int(io, i);
+                    say(io, " ");
+                    io.print_int(io, role[i]);
+                    say(io, " ");
+                    io.print_int(io, rounded(px[i * 2] * 1000.0));
+                    say(io, " ");
+                    io.print_int(io, rounded(px[i * 2 + 1] * 1000.0));
+                    say(io, " ");
+                    io.print_int(io, rounded(err[i] * 1000.0));
+                    io.newline(io);
+                    i = i + 1;
+                }
+            }
+        }
+    }
+    return status;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(net);
+    release(clock);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(signals);
+    release(exec);
+    release(args);
+    var status = 0;
+    borrow mut io as &!i in {
+        status = run(i);
+    }
+    release(io);
+    return status;
+}

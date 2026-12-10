@@ -78,3 +78,18 @@ name = "spot"
 sources = ["src/spot", "tools/spot"]
 std = true
 out = "build/spot"
+
+# Camera calibration (cancho-os docs/camera-reach.md, C2): the fit of the front camera from where it saw the marker
+# (authority/fitcam.ceiling: standard input and output), and the walk of poses it is made on (authority/poses.ceiling:
+# the command line and the console).
+[[bin]]
+name = "fitcam"
+sources = ["src/camfit", "src/kinematics", "src/so101", "tools/fitcam"]
+std = true
+out = "build/fitcam"
+
+[[bin]]
+name = "poses"
+sources = ["src/safety", "src/kinematics", "src/so101", "tools/poses"]
+std = true
+out = "build/poses"

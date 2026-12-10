@@ -1,0 +1,267 @@
+edition 7;
+
+import std.io;
+import kinematics;
+import safety;
+
+// `poses` -- the walk of a camera calibration (cancho-os docs/camera-reach.md, C2 and section 8).
+//
+//     poses <seed> <count> <five degrees: where the arm is> <ten degrees: the box, least and most for each joint>
+//
+// Whole degrees. It prints
+//
+//     step <a1> <a2> <a3> <a4> <a5>     a request for `arm step`, at most 4 degrees from the one before in every joint
+//     look <i>                          the arm is at pose i (0 to count - 1): a picture is taken here
+//
+// It begins where the arm is, walks to `count` poses drawn in the box from the seed, one after the other, and walks
+// back to where it began. A walk moves every joint toward its goal together, 4 degrees at most. The same arguments
+// give the same bytes. Nothing but the command line and the console; the safety core still judges every step on the
+// board.
+//
+// A drawn pose is kept only if every step of the walk to it (and, for the last, the walk back) leaves the gripper
+// inside the safety core's workspace bound with a centimetre to spare (safety.within_workspace, limit.workspace):
+// the box is in joint angles, and some of its corners put the gripper over the base, where the board refuses the
+// step (2026-12-10, seed 7, step 41: x 0.035 m). Otherwise it is drawn again, up to most_draws() times; then
+// nothing is printed and the exit is 3.
+
+fn most_step() -> [] int {
+    return 4;
+}
+
+fn most_draws() -> [] int {
+    return 1000;
+}
+
+fn spare() -> [] float {
+    return 0.01;
+}
+
+// The gripper at whole degrees `at` is inside the workspace bound, spare() metres in from every face.
+fn inside[&a](at: &a [int]) -> [] bool {
+    var ok = true;
+    region w {
+        let degrees = alloc_slice[w](5, 0.0);
+        let pose = alloc_slice[w](16, 0.0);
+        var k = 0;
+        while k < 5 {
+            degrees[k] = float_of(at[k]);
+            k = k + 1;
+        }
+        if kinematics.forward(degrees, pose) != 0 {
+            ok = false;
+        } else {
+            let x = pose[3];
+            let y = pose[7];
+            let z = pose[11];
+            ok = x >= safety.workspace_min_x() + spare() && x <= safety.workspace_max_x() - spare() && y >= safety.workspace_min_y() + spare() && y <= safety.workspace_max_y() - spare() && z >= safety.workspace_min_z() + spare() && z <= safety.workspace_max_z() - spare();
+        }
+    }
+    return ok;
+}
+
+// One step of `at` toward `goal`, every joint at most most_step() degrees; false when `at` is already there.
+fn toward[&a, &g](at: &!a [int], goal: &g [int]) -> [] bool {
+    var moving = false;
+    var k = 0;
+    while k < 5 {
+        let d = goal[k] - at[k];
+        if d > most_step() {
+            at[k] = at[k] + most_step();
+            moving = true;
+        } else if d < 0 - most_step() {
+            at[k] = at[k] - most_step();
+            moving = true;
+        } else if d != 0 {
+            at[k] = goal[k];
+            moving = true;
+        }
+        k = k + 1;
+    }
+    return moving;
+}
+
+// Every step of the walk from `from` to `goal` keeps the gripper inside().
+fn clear[&f, &g](from: &f [int], goal: &g [int]) -> [] bool {
+    var ok = true;
+    region c {
+        let at = alloc_slice[c](5, 0);
+        var k = 0;
+        while k < 5 {
+            at[k] = from[k];
+            k = k + 1;
+        }
+        while ok && toward(at, goal) {
+            ok = inside(at);
+        }
+    }
+    return ok;
+}
+
+fn say[&i, &t](io: &!i Io, text: &t [byte]) -> [io_write] int {
+    return io.write_all(io, text);
+}
+
+// A whole number of the command line, possibly negative; -1000000 when it is not one or is outside -100000..100000.
+fn signed[&s](s: &s [byte]) -> [] int {
+    var v = 0;
+    var i = 0;
+    var negative = false;
+    if len(s) > 0 && int_of(s[0]) == '-' {
+        negative = true;
+        i = 1;
+    }
+    if i >= len(s) {
+        return -1000000;
+    }
+    while i < len(s) {
+        let d = int_of(s[i]) - '0';
+        if d < 0 || d > 9 || v > 100000 {
+            return -1000000;
+        }
+        v = v * 10 + d;
+        i = i + 1;
+    }
+    if negative {
+        return 0 - v;
+    }
+    return v;
+}
+
+// The generator of train/plan.cho: 31 bits of state, the high bits used.
+fn next[&s](state: &!s [int]) -> [] int {
+    state[0] = (state[0] * 1103515245 + 12345) % 2147483648;
+    return state[0] / 65536;
+}
+
+fn print_step[&i, &a](io: &!i Io, at: &a [int]) -> [io_write] int {
+    say(io, "step");
+    var k = 0;
+    while k < 5 {
+        say(io, " ");
+        io.print_int(io, at[k]);
+        k = k + 1;
+    }
+    io.newline(io);
+    return 0;
+}
+
+// Walk `at` to `goal`, a step line each time, every joint at most most_step() degrees a step.
+fn walk[&i, &a, &g](io: &!i Io, at: &!a [int], goal: &g [int]) -> [io_write] int {
+    while toward(at, goal) {
+        print_step(io, at);
+    }
+    return 0;
+}
+
+fn run[&i, &g](io: &!i Io, args: &g Args) -> [io_write, args] int {
+    if arg_count(args) != 18 {
+        say(io, "usage: poses <seed> <count> <five degrees: where the arm is> <ten degrees: the box>\n");
+        return 2;
+    }
+    var status = 0;
+    region r {
+        let start = alloc_slice[r](5, 0);
+        let box = alloc_slice[r](10, 0);
+        let at = alloc_slice[r](5, 0);
+        let goal = alloc_slice[r](5, 0);
+        let state = alloc_slice[r](1, 0);
+        let seed = signed(arg(args, 1));
+        let count = signed(arg(args, 2));
+        var good = seed >= 0 && count >= 1 && count <= 100;
+        var k = 0;
+        while k < 5 {
+            start[k] = signed(arg(args, 3 + k));
+            at[k] = start[k];
+            if start[k] < -180 || start[k] > 180 {
+                good = false;
+            }
+            k = k + 1;
+        }
+        k = 0;
+        while k < 10 {
+            box[k] = signed(arg(args, 8 + k));
+            if box[k] < -180 || box[k] > 180 {
+                good = false;
+            }
+            k = k + 1;
+        }
+        k = 0;
+        while k < 5 {
+            if box[k * 2] > box[k * 2 + 1] {
+                good = false;
+            }
+            k = k + 1;
+        }
+        if !good {
+            say(io, "poses: the seed 0 or more, the count 1 to 100, degrees -180 to 180, each least at most its most\n");
+            status = 2;
+        } else {
+            state[0] = seed % 2147483648;
+            // Every pose drawn first, so a walk that cannot be made prints nothing.
+            let goals = alloc_slice[r](500, 0);
+            var n = 0;
+            while n < count && status == 0 {
+                var found = false;
+                var draws = 0;
+                while !found && draws < most_draws() {
+                    k = 0;
+                    while k < 5 {
+                        goal[k] = box[k * 2] + next(state) % (box[k * 2 + 1] - box[k * 2] + 1);
+                        k = k + 1;
+                    }
+                    found = inside(goal) && clear(at, goal) && (n < count - 1 || clear(goal, start));
+                    draws = draws + 1;
+                }
+                if found {
+                    k = 0;
+                    while k < 5 {
+                        goals[n * 5 + k] = goal[k];
+                        at[k] = goal[k];
+                        k = k + 1;
+                    }
+                    n = n + 1;
+                } else {
+                    say(io, "poses: no pose of the box keeps the gripper inside the workspace bound\n");
+                    status = 3;
+                }
+            }
+            if status == 0 {
+                k = 0;
+                while k < 5 {
+                    at[k] = start[k];
+                    k = k + 1;
+                }
+                n = 0;
+                while n < count {
+                    walk(io, at, goals[n * 5..n * 5 + 5]);
+                    say(io, "look ");
+                    io.print_int(io, n);
+                    io.newline(io);
+                    n = n + 1;
+                }
+                walk(io, at, start);
+            }
+        }
+    }
+    return status;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(net);
+    release(clock);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(signals);
+    release(exec);
+    var status = 0;
+    borrow args as &g in {
+        borrow mut io as &!i in {
+            status = run(i, g);
+        }
+    }
+    release(args);
+    release(io);
+    return status;
+}
