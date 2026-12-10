@@ -19,7 +19,7 @@
 | #10 | keyboard teleoperation | in review ([#29](https://github.com/alpibrusl/cancho-robot/pull/29)) |
 | #11, #13 | the boundary to Python; measurements against the Python stack | not started |
 
-Side tracks ask how far the claim can be pushed below the program: an FPGA between the controller and the bus ([#31](https://github.com/alpibrusl/cancho-robot/issues/31), [`docs/fpga-integration.md`](docs/fpga-integration.md)), and the controller on an operating system that is itself cancho ([`docs/cancho-os.md`](docs/cancho-os.md)). A third trains on it: a simulator of the left arm from one evening of its real motion, with the safety core in the loop ([`docs/sim.md`](docs/sim.md)). Speed of progress is not a goal; a result, positive or negative, written down with its measurement, is.
+Side tracks ask how far the claim can be pushed below the program: an FPGA between the controller and the bus ([#31](https://github.com/alpibrusl/cancho-robot/issues/31), [`docs/fpga-integration.md`](docs/fpga-integration.md)), and the controller on an operating system that is itself cancho ([`docs/cancho-os.md`](docs/cancho-os.md)). A third trains on it: a simulator of the left arm from one evening of its real motion, with the safety core in the loop ([`docs/sim.md`](docs/sim.md)), and the trained policy run in cancho (`src/policy.cho`). A fourth gives it eyes: `tools/spot` finds a colour in an uncompressed camera picture without keeping it (cancho-os `docs/camera-reach.md`). Speed of progress is not a goal; a result, positive or negative, written down with its measurement, is.
 
 ## Why
 
@@ -45,7 +45,7 @@ A controller for one SO-101 arm, then both:
 - a local boundary for everything that stays in Python (cameras, recording, training, learned policies): it can ask for motion and read state, and cannot reach the bus;
 - operable by an agent: `introspect` and `skill`, errors as data with rule tags, and a `check` that says what a motion would do without sending it.
 
-Not in v1: cameras, writing datasets, training, running a policy (all stay in Python), the wheeled base and the tower, and a real-time guarantee.
+Not in v1: writing datasets, the wheeled base and the tower, and a real-time guarantee.
 
 ## The question that decides the headline
 

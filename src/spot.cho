@@ -1,0 +1,51 @@
+edition 7;
+
+module spot;
+
+// Where a colour is in a picture (cancho-os docs/camera-reach.md, C1). Pure: given a pixel's brightness and colour,
+// and the box of a colour, says whether the pixel is in it; given the pixels found, keeps their count, the sums of
+// their places and their bounds. No picture is kept here: a caller hands pixels one at a time.
+//
+// A box is six numbers, `ylo yhi ulo uhi vlo vhi`, each 0 to 255, the bounds included. The tally is seven numbers:
+// the count, the sum of x, the sum of y, then the least x, the most x, the least y, the most y.
+
+pub fn tally_size() -> [] int {
+    return 7;
+}
+
+pub fn in_box[&b](y: int, u: int, v: int, box: &b [int]) -> [] bool {
+    return y >= box[0] && y <= box[1] && u >= box[2] && u <= box[3] && v >= box[4] && v <= box[5];
+}
+
+pub fn start[&t](tally: &!t [int]) -> [] int {
+    tally[0] = 0;
+    tally[1] = 0;
+    tally[2] = 0;
+    tally[3] = 0;
+    tally[4] = 0;
+    tally[5] = 0;
+    tally[6] = 0;
+    return 0;
+}
+
+pub fn add[&t](tally: &!t [int], x: int, y: int) -> [] int {
+    if tally[0] == 0 {
+        tally[3] = x;
+        tally[4] = x;
+        tally[5] = y;
+        tally[6] = y;
+    }
+    if x < tally[3] { tally[3] = x; }
+    if x > tally[4] { tally[4] = x; }
+    if y < tally[5] { tally[5] = y; }
+    if y > tally[6] { tally[6] = y; }
+    tally[0] = tally[0] + 1;
+    tally[1] = tally[1] + x;
+    tally[2] = tally[2] + y;
+    return 0;
+}
+
+// The mean of a sum over `count` pixels, in thousandths of a pixel, rounded to the nearest (halves up).
+pub fn centre_milli(sum: int, count: int) -> [] int {
+    return (sum * 2000 + count) / (count * 2);
+}

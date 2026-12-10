@@ -70,3 +70,11 @@ name = "reach_env"
 sources = ["src/reach", "src/sim", "src/ik", "src/safety", "src/kinematics", "src/so101", "src/calibration", "tools/reach_env"]
 std = true
 out = "build/reach_env"
+
+# spot (cancho-os docs/camera-reach.md, C1): where a colour is in one YUYV picture on standard input
+# (authority/spot.ceiling: the command line, standard input and output).
+[[bin]]
+name = "spot"
+sources = ["src/spot", "tools/spot"]
+std = true
+out = "build/spot"

@@ -1,0 +1,4 @@
+# tools/spot.cho with src/spot.cho: the command line, standard input (the picture) and output, nothing else.
+args
+io_read
+io_write

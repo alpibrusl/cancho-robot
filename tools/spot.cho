@@ -1,0 +1,147 @@
+edition 7;
+
+import std.io;
+import spot;
+
+// `spot` -- where a colour is in one picture from a camera (cancho-os docs/camera-reach.md, C1).
+//
+//     spot <width> <height> <ylo> <yhi> <ulo> <uhi> <vlo> <vhi> <least>  < picture
+//
+// The picture is YUYV 4:2:2 on standard input, exactly width x height x 2 bytes: each four bytes Y0 U Y1 V are two
+// pixels side by side, which share U and V. A pixel is counted when its Y, U and V are each inside their bounds
+// (bounds included). One line:
+//
+//     spot <count> <x> <y> <xmin> <xmax> <ymin> <ymax>      x and y the centre in thousandths of a pixel
+//     none <count>                                          fewer than <least> pixels were counted
+//     refused <bytes> <wanted>                              the picture was not the length its size says
+//
+// The picture is read four bytes at a time and never kept. Standard input, the command line and the console, nothing
+// else.
+
+fn say[&i, &t](io: &!i Io, text: &t [byte]) -> [io_write] int {
+    return io.write_all(io, text);
+}
+
+fn number[&s](s: &s [byte]) -> [] int {
+    var v = 0;
+    var i = 0;
+    while i < len(s) {
+        let d = int_of(s[i]) - '0';
+        if d < 0 || d > 9 || v > 100000 {
+            return -1;
+        }
+        v = v * 10 + d;
+        i = i + 1;
+    }
+    if len(s) == 0 {
+        return -1;
+    }
+    return v;
+}
+
+fn run[&i, &g](io: &!i Io, args: &g Args) -> [io_read, io_write, args] int {
+    if arg_count(args) != 10 {
+        say(io, "usage: spot <width> <height> <ylo> <yhi> <ulo> <uhi> <vlo> <vhi> <least>  < picture\n");
+        return 2;
+    }
+    let width = number(arg(args, 1));
+    let height = number(arg(args, 2));
+    let least = number(arg(args, 9));
+    if width < 2 || width > 4096 || width % 2 != 0 || height < 1 || height > 4096 || least < 1 {
+        say(io, "spot: the width must be even, 2 to 4096; the height 1 to 4096; least 1 or more\n");
+        return 2;
+    }
+    region r {
+        let box = alloc_slice[r](6, 0);
+        var k = 0;
+        while k < 6 {
+            box[k] = number(arg(args, 3 + k));
+            if box[k] < 0 || box[k] > 255 {
+                say(io, "spot: a bound must be 0 to 255\n");
+                return 2;
+            }
+            k = k + 1;
+        }
+        let tally = alloc_slice[r](spot.tally_size(), 0);
+        spot.start(tally);
+        let wanted = width * height * 2;
+        var got = 0;
+        var x = 0;
+        var y = 0;
+        var c = getchar(io);
+        while c >= 0 && got < wanted {
+            let y0 = c;
+            let u = getchar(io);
+            let y1 = getchar(io);
+            let v = getchar(io);
+            if u < 0 || y1 < 0 || v < 0 {
+                if u >= 0 { got = got + 1; }
+                if y1 >= 0 { got = got + 1; }
+                got = got + 1;
+                c = -1;
+            } else {
+                got = got + 4;
+                if spot.in_box(y0, u, v, box) { spot.add(tally, x, y); }
+                if spot.in_box(y1, u, v, box) { spot.add(tally, x + 1, y); }
+                x = x + 2;
+                if x == width {
+                    x = 0;
+                    y = y + 1;
+                }
+                c = getchar(io);
+            }
+        }
+        while c >= 0 {
+            got = got + 1;
+            c = getchar(io);
+        }
+        if got != wanted {
+            say(io, "refused ");
+            io.print_int(io, got);
+            say(io, " ");
+            io.print_int(io, wanted);
+            io.newline(io);
+            return 1;
+        }
+        if tally[0] < least {
+            say(io, "none ");
+            io.print_int(io, tally[0]);
+            io.newline(io);
+            return 0;
+        }
+        say(io, "spot ");
+        io.print_int(io, tally[0]);
+        say(io, " ");
+        io.print_int(io, spot.centre_milli(tally[1], tally[0]));
+        say(io, " ");
+        io.print_int(io, spot.centre_milli(tally[2], tally[0]));
+        k = 3;
+        while k < 7 {
+            say(io, " ");
+            io.print_int(io, tally[k]);
+            k = k + 1;
+        }
+        io.newline(io);
+    }
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(net);
+    release(clock);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(signals);
+    release(exec);
+    var status = 0;
+    borrow args as &g in {
+        borrow mut io as &!i in {
+            status = run(i, g);
+        }
+    }
+    release(args);
+    release(io);
+    return status;
+}
