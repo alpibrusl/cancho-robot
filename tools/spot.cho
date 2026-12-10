@@ -75,14 +75,22 @@ fn run[&i, &g](io: &!i Io, args: &g Args) -> [io_read, io_write, args] int {
             let y1 = getchar(io);
             let v = getchar(io);
             if u < 0 || y1 < 0 || v < 0 {
-                if u >= 0 { got = got + 1; }
-                if y1 >= 0 { got = got + 1; }
+                if u >= 0 {
+                    got = got + 1;
+                }
+                if y1 >= 0 {
+                    got = got + 1;
+                }
                 got = got + 1;
                 c = -1;
             } else {
                 got = got + 4;
-                if spot.in_box(y0, u, v, box) { spot.add(tally, x, y); }
-                if spot.in_box(y1, u, v, box) { spot.add(tally, x + 1, y); }
+                if spot.in_box(y0, u, v, box) {
+                    spot.add(tally, x, y);
+                }
+                if spot.in_box(y1, u, v, box) {
+                    spot.add(tally, x + 1, y);
+                }
                 x = x + 2;
                 if x == width {
                     x = 0;

@@ -35,10 +35,18 @@ pub fn add[&t](tally: &!t [int], x: int, y: int) -> [] int {
         tally[5] = y;
         tally[6] = y;
     }
-    if x < tally[3] { tally[3] = x; }
-    if x > tally[4] { tally[4] = x; }
-    if y < tally[5] { tally[5] = y; }
-    if y > tally[6] { tally[6] = y; }
+    if x < tally[3] {
+        tally[3] = x;
+    }
+    if x > tally[4] {
+        tally[4] = x;
+    }
+    if y < tally[5] {
+        tally[5] = y;
+    }
+    if y > tally[6] {
+        tally[6] = y;
+    }
     tally[0] = tally[0] + 1;
     tally[1] = tally[1] + x;
     tally[2] = tally[2] + y;
