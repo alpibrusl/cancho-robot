@@ -219,6 +219,14 @@ jobs:
           test "$(grep -c '^ok' /tmp/policy.txt)" = 4
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/policy_driver.ceiling tests/policy_driver.cho src/policy.cho
 
+      - name: spot, a colour in a camera's picture, against numpy (cancho-os docs/camera-reach.md, C1; thirteen checks) and its ceiling
+        working-directory: robot
+        run: |
+          ../cancho/target/release/cancho build --std tools/spot.cho src/spot.cho -o build/spot
+          python3 tests/spot_check.py build/spot | tee /tmp/spot.txt
+          test "$(grep -c '^ok' /tmp/spot.txt)" = 13
+          python3 tests/authority_check.py ../cancho/target/release/cancho authority/spot.ceiling tools/spot.cho src/spot.cho
+
       - name: Build `reach`, the first task's baselines, and hold it to its ceiling (arguments, the console, the heap)
         working-directory: robot
         run: |
