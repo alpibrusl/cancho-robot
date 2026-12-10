@@ -93,3 +93,19 @@ name = "poses"
 sources = ["src/safety", "src/kinematics", "src/so101", "tools/poses"]
 std = true
 out = "build/poses"
+
+# Reaching a seen point (cancho-os docs/camera-reach.md, C3): the point a target's pixel and height give
+# (authority/aim.ceiling: the command line and the console).
+[[bin]]
+name = "aim"
+sources = ["src/ray", "tools/aim"]
+std = true
+out = "build/aim"
+
+# How far the gripper ended from the aim, by the picture and by the servos (cancho-os docs/camera-reach.md, C3;
+# authority/miss.ceiling: the command line and the console).
+[[bin]]
+name = "miss"
+sources = ["src/ray", "src/kinematics", "src/so101", "tools/miss"]
+std = true
+out = "build/miss"

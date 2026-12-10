@@ -227,18 +227,30 @@ jobs:
           test "$(grep -c '^ok' /tmp/spot.txt)" = 13
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/spot.ceiling tools/spot.cho src/spot.cho
 
-      - name: camera calibration, fitcam against scipy and poses against its walk (cancho-os docs/camera-reach.md, C2; eleven and nine checks) and their ceilings
+      - name: camera calibration, fitcam against scipy and poses against its walk (cancho-os docs/camera-reach.md, C2; twelve and nine checks) and their ceilings
         working-directory: robot
         run: |
           pip install scipy
           ../cancho/target/release/cancho build --std tools/fitcam.cho src/camfit.cho src/kinematics.cho src/so101.cho -o build/fitcam
           python3 tests/fitcam_check.py build/fitcam | tee /tmp/fitcam.txt
-          test "$(grep -c '^ok' /tmp/fitcam.txt)" = 11
+          test "$(grep -c '^ok' /tmp/fitcam.txt)" = 12
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/fitcam.ceiling tools/fitcam.cho src/camfit.cho src/kinematics.cho src/so101.cho
           ../cancho/target/release/cancho build --std tools/poses.cho src/safety.cho src/kinematics.cho src/so101.cho -o build/poses
           python3 tests/poses_check.py build/poses | tee /tmp/poses.txt
           test "$(grep -c '^ok' /tmp/poses.txt)" = 9
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/poses.ceiling tools/poses.cho src/safety.cho src/kinematics.cho src/so101.cho
+
+      - name: reaching a seen point, aim and miss against numpy (cancho-os docs/camera-reach.md, C3; six and five checks) and their ceilings
+        working-directory: robot
+        run: |
+          ../cancho/target/release/cancho build --std tools/aim.cho src/ray.cho -o build/aim
+          python3 tests/aim_check.py build/aim | tee /tmp/aim.txt
+          test "$(grep -c '^ok' /tmp/aim.txt)" = 6
+          python3 tests/authority_check.py ../cancho/target/release/cancho authority/aim.ceiling tools/aim.cho src/ray.cho
+          ../cancho/target/release/cancho build --std tools/miss.cho src/ray.cho src/kinematics.cho src/so101.cho -o build/miss
+          python3 tests/miss_check.py build/miss | tee /tmp/miss.txt
+          test "$(grep -c '^ok' /tmp/miss.txt)" = 5
+          python3 tests/authority_check.py ../cancho/target/release/cancho authority/miss.ceiling tools/miss.cho src/ray.cho src/kinematics.cho src/so101.cho
 
       - name: Build `reach`, the first task's baselines, and hold it to its ceiling (arguments, the console, the heap)
         working-directory: robot
