@@ -117,13 +117,68 @@ fn clear[&f, &g](from: &f [int], goal: &g [int]) -> [] bool {
     var ok = true;
     region c {
         let at = alloc_slice[c](5, 0);
+        let was = alloc_slice[c](5, 0);
         var k = 0;
         while k < 5 {
             at[k] = from[k];
             k = k + 1;
         }
-        while ok && toward(at, goal) {
-            ok = inside(at) && free(at);
+        var going = true;
+        while ok && going {
+            k = 0;
+            while k < 5 {
+                was[k] = at[k];
+                k = k + 1;
+            }
+            going = toward(at, goal);
+            if going {
+                ok = inside(at) && box_free(was, at);
+            }
+        }
+    }
+    return ok;
+}
+
+// Every pose the arm can pass through between two steps is clear: each joint anywhere between the two, on a grid of
+// two degrees and the ends. The joints do not move together (the elbow is ahead of the wrist; on 2026-12-11 a walk
+// whose every step was clear had poses in between in the tray, cancho-os docs/rounds.md, round 6).
+fn box_free[&a, &b](a: &a [int], b: &b [int]) -> [] bool {
+    var ok = true;
+    region x {
+        let lo = alloc_slice[x](5, 0);
+        let hi = alloc_slice[x](5, 0);
+        let p = alloc_slice[x](5, 0);
+        var j = 0;
+        while j < 5 {
+            lo[j] = a[j];
+            hi[j] = a[j];
+            if b[j] < lo[j] {
+                lo[j] = b[j];
+            }
+            if b[j] > hi[j] {
+                hi[j] = b[j];
+            }
+            p[j] = lo[j];
+            j = j + 1;
+        }
+        var more = true;
+        while ok && more {
+            ok = free(p);
+            var stepped = false;
+            j = 0;
+            while !stepped && j < 5 {
+                if p[j] < hi[j] {
+                    p[j] = p[j] + 2;
+                    if p[j] > hi[j] {
+                        p[j] = hi[j];
+                    }
+                    stepped = true;
+                } else {
+                    p[j] = lo[j];
+                    j = j + 1;
+                }
+            }
+            more = stepped;
         }
     }
     return ok;

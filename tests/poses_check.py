@@ -13,7 +13,8 @@ rest pose and box:
               9 mm or more inside the safety core's workspace bound (x 0.05..0.45, y -0.35..0.35, z -0.30..0.50 m,
               forward kinematics from the URDF, tests/fitcam_check.py's)
   basket      round 6's box over the basket (cancho-os docs/rounds.md, D3), seeds 9 to 11 from rest, 30 looks each:
-              every step leaves the arm clear of the tower and the tray at the left mount by the safety core's margin
+              every corner of the box between two steps (the joints do not move together) leaves the arm clear of the tower
+              and the tray at the left mount by the safety core's margin
               (tests/basket_check.py's capsules, which share no code with safety.cho)
   outside     a box of one pose whose gripper is over the base: exit 3 and no step
   refused     a count of 0, a count of 101, a box whose least is over its most, a word that is not a number, and
@@ -21,6 +22,7 @@ rest pose and box:
 
 Usage:  python3 tests/poses_check.py build/poses
 """
+import itertools
 import subprocess
 import sys
 from pathlib import Path
@@ -115,7 +117,13 @@ def main():
     for seed in (9, 10, 11):
         code, out = run(tool, [seed, 30] + REST + BASKET)
         walked = walked and code == 0 and out.count("look ") == 30
-        gaps += [clearance([int(x) for x in line.split()[1:]]) for line in out.splitlines() if line.startswith("step ")]
+        at = list(REST)
+        for line in out.splitlines():
+            if line.startswith("step "):
+                q = [int(x) for x in line.split()[1:]]
+                # every corner of the box between two steps: the joints do not move together
+                gaps.append(min(clearance(list(p)) for p in itertools.product(*[sorted({a, b}) for a, b in zip(at, q)])))
+                at = q
     hits = sum(1 for g in gaps if g < -1e-4)
     check("basket", walked and hits == 0, f"{len(gaps)} steps, {hits} hit the tower or the tray, the least gap {min(gaps) * 1000:.1f} mm over the margin")
 
