@@ -129,8 +129,8 @@ def rows_of(poses, pixels, roles):
     return "\n".join(lines) + "\n"
 
 
-def run(tool, text):
-    p = subprocess.run([tool], input=text.encode(), capture_output=True, timeout=120)
+def run(tool, text, words=()):
+    p = subprocess.run([tool, *words], input=text.encode(), capture_output=True, timeout=120)
     return p.returncode, p.stdout.decode()
 
 
@@ -142,7 +142,7 @@ def parse(out):
             continue
         if w[0] == "row":
             got["rows"].append([int(v) for v in w[1:]])
-        elif w[0] in ("offset", "projection", "fit", "held"):
+        elif w[0] in ("offset", "projection", "camera", "fit", "held"):
             got[w[0]] = [int(v) for v in w[1:]]
     return got
 
@@ -284,6 +284,33 @@ def main():
         s = g.get(key, [0, 0, 0])
         ok = ok and s[0] == len(e) and abs(s[1] - np.mean(e)) <= 1 and abs(s[2] - max(e)) <= 1
     check("report", ok, f"fit {g.get('fit')}, held {g.get('held')}, rows {len(rows)}")
+
+    # height: held at the made-up camera's own height, the fit finds that camera (docs/camera-reach.md D9)
+    q, truth, seen, roles, p = data(9, 30, 0)
+    k = taken_apart(p)
+    eye = -np.linalg.solve(p[:, :3], p[:, 3])
+    code, out = run(tool, rows_of(q, seen, roles), ["--height", str(int(round(eye[2] * 1e6)))])
+    g = parse(out)
+    c = np.array(g.get("camera", [0, 0, 0, 0]), float)
+    off = np.array(g.get("offset", [0, 0, 0])) / 1e6
+    ok = code == 0 and np.abs(c[:3] / 1e6 - eye).max() < 1e-3 and abs(c[3] / 1000 - k[0, 0]) < 1e-3 * k[0, 0] \
+        and np.abs(off - TRUE_OFFSET).max() < 1e-4
+    check("height", ok, f"exit {code}, centre {np.round(c[:3] / 1e3, 1).tolist()} mm against {np.round(eye * 1e3, 1).tolist()}, f {c[3] / 1000:.3f} against {k[0, 0]:.3f}")
+
+    # height-wrong: held 2 cm low, the centre is where it was told and the rest of the camera moves to explain the rows
+    code, out = run(tool, rows_of(q, seen, roles), ["--height", str(int(round((eye[2] - 0.02) * 1e6)))])
+    g = parse(out)
+    c = np.array(g.get("camera", [0, 0, 0, 0]), float)
+    e = [r[4] for r in g["rows"]]
+    free = parse(run(tool, rows_of(q, seen, roles))[1]).get("camera", [0, 0, 0, 0])
+    ok = code == 0 and abs(c[2] - round((eye[2] - 0.02) * 1e6)) <= 1 and abs(free[2] - eye[2] * 1e6) < 1000 \
+        and len(e) == 30 and np.mean(e) < 3000
+    check("height-wrong", ok, f"exit {code}, centre z {c[2]:.0f} um (free {free[2]}), mean {np.mean(e) if e else -1:.0f} thousandths")
+
+    # height-words: a held height that is not a whole number of 0 or more, or a word that is not --height
+    good = rows_of(q, seen, roles)
+    said = [run(tool, good, w) for w in (["--height", "-5"], ["--height", "52.5"], ["--height"], ["--hight", "525000"], ["525000"])]
+    check("height-words", all(c == 2 and o.strip() == "refused shape" for c, o in said), f"{[(c, o.strip()[:20]) for c, o in said]}")
 
     # too-few
     q, truth, seen, roles, _ = data(4, 12, 0, fit_only=7)

@@ -15,7 +15,8 @@ import kinematics;
 // seen. The points (the tips) and the pixels are first normalised (Hartley: centred, scaled to a mean distance of
 // sqrt 3 and sqrt 2). Then ten times over: P by the linear method with o held (the eigenvector of the smallest
 // eigenvalue, by Jacobi's rotations), and o by least squares with P held. Then Levenberg-Marquardt on the fifteen
-// numbers together, P kept of length 1. A model is 15 floats: P row-major (metres to pixels), then o.
+// numbers together, P kept of length 1. A model is 19 floats: P row-major (metres to pixels), then o, then the
+// pinhole's centre (metres) and f (pixels).
 //
 // Pure: slices in, slices out.
 
@@ -25,7 +26,7 @@ pub fn fewest() -> [] int {
 }
 
 pub fn model_size() -> [] int {
-    return 15;
+    return 19;
 }
 
 // Values of a row in `rows`: five angles, then x and y.
@@ -523,7 +524,7 @@ fn times3[&a, &b, &o](a: &a [float], b: &b [float], out: &!o [float]) -> [] int 
     return 0;
 }
 
-// The two misses (pixels) of raw row `row` under p (f, w, t, o) and the rotation r0: into miss[0..2]. False if the
+// The two misses (pixels) of raw row `row` under p (f, w, c, o: c the camera's centre) and the rotation r0: into miss[0..2]. False if the
 // marker is not in front of the camera.
 fn pin_miss[&g, &u, &p, &q, &s](g: &g [float], uv: &u [float], row: int, p: &p [float], r0: &q [float], scratch: &!s [float]) -> [] bool {
     // scratch: 0..9 the turn, 9..18 R, 18..21 X, 21..24 Y, 24..26 the misses
@@ -536,7 +537,7 @@ fn pin_miss[&g, &u, &p, &q, &s](g: &g [float], uv: &u [float], row: int, p: &p [
     }
     i = 0;
     while i < 3 {
-        scratch[21 + i] = scratch[9 + i * 3] * scratch[18] + scratch[9 + i * 3 + 1] * scratch[19] + scratch[9 + i * 3 + 2] * scratch[20] + p[4 + i];
+        scratch[21 + i] = scratch[9 + i * 3] * (scratch[18] - p[4]) + scratch[9 + i * 3 + 1] * (scratch[19] - p[5]) + scratch[9 + i * 3 + 2] * (scratch[20] - p[6]);
         i = i + 1;
     }
     if scratch[23] <= 1.0e-9 {
@@ -610,8 +611,9 @@ fn pin_cost[&g, &u, &p, &q, &j](g: &g [float], uv: &u [float], n: int, p: &p [fl
 }
 
 // The pinhole from `model`'s projection, refined on the raw rows, written back into `model` (P, scaled so its largest
-// entry is 1, then o). 0, or -2 if the projection is no camera at all (a marker behind it from the start).
-fn pinhole[&g, &u, &m](g: &g [float], uv: &u [float], n: int, model: &!m [float]) -> [] int {
+// entry is 1, then o, the centre and f). When `held`, the centre is `height` above the base's origin and stays there
+// (docs/camera-reach.md D9). 0, or -2 if the projection is no camera at all (a marker behind it from the start).
+fn pinhole[&g, &u, &m](g: &g [float], uv: &u [float], n: int, held: bool, height: float, model: &!m [float]) -> [] int {
     var status = 0;
     region a {
         let mm = alloc_slice[a](9, 0.0);
@@ -677,6 +679,18 @@ fn pinhole[&g, &u, &m](g: &g [float], uv: &u [float], n: int, model: &!m [float]
         p[5] = (p4[1] - k23 * p[6]) / k22;
         p[4] = (p4[0] - k12 * p[5] - k13 * p[6]) / k11;
         p[0] = (k11 + k22) / (2.0 * k33);
+        // From t to the centre: c = -R^T t; the height then as held.
+        let t0 = p[4];
+        let t1 = p[5];
+        let t2 = p[6];
+        i = 0;
+        while i < 3 {
+            p[4 + i] = 0.0 - (r0[i] * t0 + r0[3 + i] * t1 + r0[6 + i] * t2);
+            i = i + 1;
+        }
+        if held {
+            p[6] = height;
+        }
         p[7] = model[12];
         p[8] = model[13];
         p[9] = model[14];
@@ -703,6 +717,17 @@ fn pinhole[&g, &u, &m](g: &g [float], uv: &u [float], n: int, model: &!m [float]
                 sys[i * 10 + i] = jt[i * 10 + i] * (1.0 + lambda) + 1.0e-300;
                 step[i] = 0.0 - jt[100 + i];
                 i = i + 1;
+            }
+            // Held, the centre's height p[6] does not move: its row and column of the system are the identity's.
+            if held {
+                i = 0;
+                while i < 10 {
+                    sys[i * 10 + 6] = 0.0;
+                    sys[60 + i] = 0.0;
+                    i = i + 1;
+                }
+                sys[66] = 1.0;
+                step[6] = 0.0;
             }
             if solve(sys, step, 10) != 0 {
                 lambda = lambda * 10.0;
@@ -743,12 +768,18 @@ fn pinhole[&g, &u, &m](g: &g [float], uv: &u [float], n: int, model: &!m [float]
             round = round + 1;
         }
         if status == 0 {
-            // P = K [R | t].
+            // P = K [R | t], t = -R c.
+            let t = alloc_slice[a](3, 0.0);
+            i = 0;
+            while i < 3 {
+                t[i] = 0.0 - (r0[i * 3] * p[4] + r0[i * 3 + 1] * p[5] + r0[i * 3 + 2] * p[6]);
+                i = i + 1;
+            }
             i = 0;
             while i < 4 {
-                var col0 = p[4];
-                var col1 = p[5];
-                var col2 = p[6];
+                var col0 = t[0];
+                var col1 = t[1];
+                var col2 = t[2];
                 if i < 3 {
                     col0 = r0[i];
                     col1 = r0[3 + i];
@@ -775,14 +806,18 @@ fn pinhole[&g, &u, &m](g: &g [float], uv: &u [float], n: int, model: &!m [float]
             model[12] = p[7];
             model[13] = p[8];
             model[14] = p[9];
+            model[15] = p[4];
+            model[16] = p[5];
+            model[17] = p[6];
+            model[18] = p[0];
         }
     }
     return status;
 }
 
-// Fit a model (15 floats) on `n` rows of `rows` (row_size() floats each). 0; -1 if n < fewest(); -2 if the rows do
-// not fix the model.
-pub fn fit[&r, &m](rows: &r [float], n: int, model: &!m [float]) -> [] int {
+// Fit a model (model_size() floats) on `n` rows of `rows` (row_size() floats each), the camera's centre `height`
+// metres above the base's origin when `held`. 0; -1 if n < fewest(); -2 if the rows do not fix the model.
+pub fn fit[&r, &m](rows: &r [float], n: int, held: bool, height: float, model: &!m [float]) -> [] int {
     if n < fewest() || len(rows) < n * row_size() || len(model) < model_size() {
         return -1;
     }
@@ -937,7 +972,7 @@ pub fn fit[&r, &m](rows: &r [float], n: int, model: &!m [float]) -> [] int {
                     ruv[r * 2 + 1] = rows[r * 7 + 6];
                     r = r + 1;
                 }
-                status = pinhole(rg, ruv, n, model);
+                status = pinhole(rg, ruv, n, held, height, model);
             }
         }
     }

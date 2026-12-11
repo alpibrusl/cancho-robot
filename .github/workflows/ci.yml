@@ -227,13 +227,13 @@ jobs:
           test "$(grep -c '^ok' /tmp/spot.txt)" = 13
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/spot.ceiling tools/spot.cho src/spot.cho
 
-      - name: camera calibration, fitcam against scipy and poses against its walk (cancho-os docs/camera-reach.md, C2; twelve and nine checks) and their ceilings
+      - name: camera calibration, fitcam against scipy and poses against its walk (cancho-os docs/camera-reach.md, C2 and D9; fifteen and nine checks) and their ceilings
         working-directory: robot
         run: |
           pip install scipy
           ../cancho/target/release/cancho build --std tools/fitcam.cho src/camfit.cho src/kinematics.cho src/so101.cho -o build/fitcam
           python3 tests/fitcam_check.py build/fitcam | tee /tmp/fitcam.txt
-          test "$(grep -c '^ok' /tmp/fitcam.txt)" = 12
+          test "$(grep -c '^ok' /tmp/fitcam.txt)" = 15
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/fitcam.ceiling tools/fitcam.cho src/camfit.cho src/kinematics.cho src/so101.cho
           ../cancho/target/release/cancho build --std tools/poses.cho src/safety.cho src/kinematics.cho src/so101.cho -o build/poses
           python3 tests/poses_check.py build/poses | tee /tmp/poses.txt
