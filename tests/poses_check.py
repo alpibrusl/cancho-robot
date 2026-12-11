@@ -12,6 +12,9 @@ rest pose and box:
   workspace   every step of the twenty walks, and of seed 7 from where the arm was on 2026-12-10, keeps the gripper
               9 mm or more inside the safety core's workspace bound (x 0.05..0.45, y -0.35..0.35, z -0.30..0.50 m,
               forward kinematics from the URDF, tests/fitcam_check.py's)
+  basket      round 6's box over the basket (cancho-os docs/rounds.md, D3), seeds 9 to 11 from rest, 30 looks each:
+              every step leaves the arm clear of the tower and the tray at the left mount by the safety core's margin
+              (tests/basket_check.py's capsules, which share no code with safety.cho)
   outside     a box of one pose whose gripper is over the base: exit 3 and no step
   refused     a count of 0, a count of 101, a box whose least is over its most, a word that is not a number, and
               too few arguments: exit 2 and no step
@@ -24,9 +27,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fitcam_check import forward  # noqa: E402
+from basket_check import clearance  # noqa: E402
 
 REST = [4, -101, 96, -95, 8]
 BOX = [-3, 18, -102, -80, 75, 97, -95, -74, -20, 40]
+BASKET = [9, 30, -92, -54, 0, 66, 75, 100, -20, 40]
 BOUND = [(0.05, 0.45), (-0.35, 0.35), (-0.30, 0.50)]
 
 
@@ -104,6 +109,15 @@ def main():
         if w[0] == "step":
             least_room = min(least_room, room([int(x) for x in w[1:]]))
     check("workspace", code == 0 and least_room >= 0.009, f"the gripper at least {least_room * 1000:.1f} mm inside")
+
+    gaps = []
+    walked = True
+    for seed in (9, 10, 11):
+        code, out = run(tool, [seed, 30] + REST + BASKET)
+        walked = walked and code == 0 and out.count("look ") == 30
+        gaps += [clearance([int(x) for x in line.split()[1:]]) for line in out.splitlines() if line.startswith("step ")]
+    hits = sum(1 for g in gaps if g < -1e-4)
+    check("basket", walked and hits == 0, f"{len(gaps)} steps, {hits} hit the tower or the tray, the least gap {min(gaps) * 1000:.1f} mm over the margin")
 
     code, out = run(tool, [1, 5] + REST + [5, 5, -95, -95, 78, 78, -93, -93, 15, 15])
     check("outside", code == 3 and "step" not in out, f"exit {code}")
