@@ -18,6 +18,13 @@ import so101;
 // The reward of a cycle is minus the distance left, in metres, and `refusal_cost()` less for a refused request. It
 // is over after `most_cycles()` cycles, or at three refusals in a row, as an episode on the board; then the cycles
 // not run are charged as if the arm had stood still where it stopped, so that ending early never pays.
+//
+// Round 6 (cancho-os docs/rounds.md) adds a second place targets are drawn: the basket, where the gripper comes down
+// on a target from above. An environment begun with `reset_in(.., basket())` begins at `ready`, the gripper already
+// pointing down over the basket, draws its target there and keeps its request in a wider box, the one that holds
+// rest, the basket's poses and the way between; stage 0's environments are as they were. The way from rest to ready
+// turns the wrist about 190 degrees, which the left arm's model does at about a degree a cycle: more than an
+// episode, so it is walked before an episode and is not the policy's to learn.
 
 pub fn most_cycles() -> [] int {
     return 120;
@@ -34,7 +41,7 @@ pub fn refusal_cost() -> [] float {
 // The places an environment takes: whole numbers (the arm's state, the generator, cycles done, refusals in a row,
 // whether it is over, refusals in all) and floats (the request held, the target).
 pub fn ints() -> [] int {
-    return sim.state_size() + 5;
+    return sim.state_size() + 6;
 }
 
 pub fn floats() -> [] int {
@@ -79,6 +86,15 @@ fn rest_degree(j: int) -> [] float {
     return 8.0;
 }
 
+// Where an environment's target is drawn: stage 0's working box, or the basket.
+pub fn stage_zero() -> [] int {
+    return 0;
+}
+
+pub fn basket() -> [] int {
+    return 1;
+}
+
 // The box a request stays in: the one the board's episodes were allowed (the working box and the rest pose).
 pub fn least(j: int) -> [] float {
     if j == 0 {
@@ -110,6 +126,141 @@ pub fn most(j: int) -> [] float {
         return -74.0;
     }
     return 40.0;
+}
+
+// The box a request of an environment in `zone` stays in. The basket's holds rest, the basket's poses and the
+// straight way between them in angles (the wrist turns from -95 to as much as 100: from pointing up to down).
+pub fn least_in(j: int, zone: int) -> [] float {
+    if zone != basket() {
+        return least(j);
+    }
+    if j == 2 {
+        return 0.0;
+    }
+    return least(j);
+}
+
+pub fn most_in(j: int, zone: int) -> [] float {
+    if zone != basket() {
+        return most(j);
+    }
+    if j == 0 {
+        return 30.0;
+    }
+    if j == 1 {
+        return -54.0;
+    }
+    if j == 3 {
+        return 100.0;
+    }
+    return most(j);
+}
+
+// The box of angles a basket target's pose is drawn in; a pose is kept only if `in_basket` says so.
+fn basket_least(j: int) -> [] float {
+    if j == 0 {
+        return 9.0;
+    }
+    if j == 1 {
+        return -92.0;
+    }
+    if j == 2 {
+        return 0.0;
+    }
+    if j == 3 {
+        return 75.0;
+    }
+    return -20.0;
+}
+
+fn basket_most(j: int) -> [] float {
+    if j == 0 {
+        return 30.0;
+    }
+    if j == 1 {
+        return -54.0;
+    }
+    if j == 2 {
+        return 66.0;
+    }
+    if j == 3 {
+        return 100.0;
+    }
+    return 40.0;
+}
+
+// Where a basket episode begins, and the target if no drawn pose is kept: a pose of the basket's zone, the tips
+// 15 cm out, 4 cm to the right and 12 cm up, the gripper pointing down.
+pub fn ready(j: int) -> [] float {
+    if j == 0 {
+        return 19.0;
+    }
+    if j == 1 {
+        return -59.0;
+    }
+    if j == 2 {
+        return 29.0;
+    }
+    if j == 3 {
+        return 97.0;
+    }
+    return 8.0;
+}
+
+pub fn basket_tries() -> [] int {
+    return 200;
+}
+
+// Whether a pose is one of the basket's: the tips at x 0.14 to 0.16, y -0.06 to -0.02, z 0.08 to 0.17 m (the
+// arm's frame; the basket's rim is near z 0), the gripper pointing down (its last link within 40 degrees of the
+// vertical), and the safety core finding no hit on the tower or the tray, which is the basket, at the left mount.
+pub fn in_basket[&d](degrees: &d [float]) -> [] bool {
+    if len(degrees) < so101.moving() {
+        return false;
+    }
+    region a {
+        let pts = alloc_slice[a]((so101.transforms() + 1) * 3, 0.0);
+        if kinematics.frames(degrees, pts) != 0 {
+            return false;
+        }
+        let t = so101.transforms() * 3;
+        let x = pts[t];
+        let y = pts[t + 1];
+        let z = pts[t + 2];
+        if x < 0.14 || x > 0.16 || y < -0.06 || y > -0.02 || z < 0.08 || z > 0.17 {
+            return false;
+        }
+        let dx = x - pts[t - 3];
+        let dy = y - pts[t - 2];
+        let dz = z - pts[t - 1];
+        let n = sqrt(dx * dx + dy * dy + dz * dz);
+        if n <= 0.0 || dz / n > -0.766 {
+            return false;
+        }
+        if !safety.within_workspace(degrees) {
+            return false;
+        }
+    }
+    return clear_at_left(degrees);
+}
+
+// Whether the safety core finds no hit of a pose on the tower or the tray (the basket) at the left mount. In the
+// basket's zone it never decides (numpy found no pose there that hits; tests/basket_check.py), and is kept so that a
+// zone or a radius changed later is still judged.
+pub fn clear_at_left[&d](degrees: &d [float]) -> [] bool {
+    region a {
+        let caps = alloc_slice[a](so101.transforms(), safety.Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
+        let mount = sim.left_mount();
+        var placed = 0;
+        borrow mount as &m in {
+            placed = safety.arm_capsules(degrees, m, caps);
+        }
+        if placed != 0 {
+            return false;
+        }
+        let none = alloc_slice[a](0, safety.Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
+        return safety.collision_rule(caps, none, true) == safety.rule_ok();
+    }
 }
 
 // The working box of stage 0, where a target's pose is drawn: away from the joints' limits.
@@ -160,9 +311,18 @@ fn pose_of[&n, &p, &d](whole: &n [int], i: int, spans: &p [int], degrees: &!d [f
     return 0;
 }
 
-// Environment `i` begun again with `seed`: the arm at rest, a new target. Answers 0, or -1 if the slices are too
-// small for `i` or the model is not one.
+// Environment `i` begun again with `seed`: the arm at rest, a new target of stage 0. Answers 0, or -1 if the slices
+// are too small for `i` or the model is not one.
 pub fn reset[&n, &f, &m](whole: &!n [int], real: &!f [float], i: int, seed: int, model: &m [int]) -> [] int {
+    return reset_in(whole, real, i, seed, model, stage_zero());
+}
+
+// The same, with the target drawn in `zone`: stage 0's box as before, or the basket, where poses are drawn in
+// `basket_least`..`basket_most` until one is `in_basket` (`basket_tries()` at most, then `ready`).
+pub fn reset_in[&n, &f, &m](whole: &!n [int], real: &!f [float], i: int, seed: int, model: &m [int], zone: int) -> [] int {
+    if zone != stage_zero() && zone != basket() {
+        return -1;
+    }
     if i < 0 || len(whole) < (i + 1) * ints() || len(real) < (i + 1) * floats() || !sim.model_ok(model) {
         return -1;
     }
@@ -173,10 +333,16 @@ pub fn reset[&n, &f, &m](whole: &!n [int], real: &!f [float], i: int, seed: int,
         let ticks = alloc_slice[a](so101.moving(), 0);
         let drawn = alloc_slice[a](so101.moving(), 0.0);
         let point = alloc_slice[a](3, 0.0);
+        let spans = alloc_slice[a](so101.moving() * 2, 0);
+        sim.left_spans(spans);
         var j = 0;
         while j < so101.moving() {
             ticks[j] = rest_tick(j);
             real[fbase + j] = rest_degree(j);
+            if zone == basket() {
+                ticks[j] = calibration.ticks_of_degrees(ready(j), spans[j * 2], spans[j * 2 + 1]);
+                real[fbase + j] = ready(j);
+            }
             j = j + 1;
         }
         sim.reset(whole[base..base + sim.state_size()], ticks, model);
@@ -189,15 +355,39 @@ pub fn reset[&n, &f, &m](whole: &!n [int], real: &!f [float], i: int, seed: int,
         whole[extra + 2] = 0;
         whole[extra + 3] = 0;
         whole[extra + 4] = 0;
+        whole[extra + 5] = zone;
         // a few turns of the generator first: seeds that are close give states that are close
         next(whole, extra);
         next(whole, extra);
-        j = 0;
-        while j < so101.moving() {
-            let low = work_least(j);
-            let span = work_most(j) - low;
-            drawn[j] = low + span * float_of(next(whole, extra) % 1001) / 1000.0;
-            j = j + 1;
+        if zone == basket() {
+            var kept = false;
+            var tries = 0;
+            while !kept && tries < basket_tries() {
+                j = 0;
+                while j < so101.moving() {
+                    let low = basket_least(j);
+                    let span = basket_most(j) - low;
+                    drawn[j] = low + span * float_of(next(whole, extra) % 1001) / 1000.0;
+                    j = j + 1;
+                }
+                kept = in_basket(drawn);
+                tries = tries + 1;
+            }
+            if !kept {
+                j = 0;
+                while j < so101.moving() {
+                    drawn[j] = ready(j);
+                    j = j + 1;
+                }
+            }
+        } else {
+            j = 0;
+            while j < so101.moving() {
+                let low = work_least(j);
+                let span = work_most(j) - low;
+                drawn[j] = low + span * float_of(next(whole, extra) % 1001) / 1000.0;
+                j = j + 1;
+            }
         }
         gripper(drawn, point);
         real[fbase + so101.moving()] = point[0];
@@ -253,6 +443,11 @@ pub fn refused[&n](whole: &n [int], i: int) -> [] int {
     return whole[i * ints() + sim.state_size() + 4];
 }
 
+// Where environment `i`'s target was drawn: `stage_zero()` or `basket()`.
+pub fn zone_of[&n](whole: &n [int], i: int) -> [] int {
+    return whole[i * ints() + sim.state_size() + 5];
+}
+
 fn bounded(v: float, low: float, high: float) -> [] float {
     if v < low {
         return low;
@@ -285,7 +480,7 @@ pub fn step[&n, &f, &c, &p, &m, &r](whole: &!n [int], real: &!f [float], i: int,
         var j = 0;
         while j < so101.moving() {
             let moved = bounded(action[at + j], -1.0, 1.0) * most_step();
-            request[j] = bounded(real[fbase + j] + moved, least(j), most(j));
+            request[j] = bounded(real[fbase + j] + moved, least_in(j, whole[extra + 5]), most_in(j, whole[extra + 5]));
             j = j + 1;
         }
         rule[0] = sim.cycle(whole[base..base + sim.state_size()], request, spans, model, read, goals, joint);

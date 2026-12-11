@@ -263,3 +263,11 @@ jobs:
         run: |
           python3 tests/reach_env_check.py build/reach_env build/reach | tee /tmp/reach_env.txt
           test "$(grep -c '^ok' /tmp/reach_env.txt)" = 6
+
+      - name: Round 6's targets over the basket, against numpy, and `--basket`/`--half` through the pipe (cancho-os docs/rounds.md, D1; seven checks) and the driver's ceiling
+        working-directory: robot
+        run: |
+          ../cancho/target/release/cancho build --std tests/basket_driver.cho src/reach.cho src/sim.cho src/ik.cho src/kinematics.cho src/so101.cho src/calibration.cho src/safety.cho -o build/basket_driver
+          python3 tests/authority_check.py ../cancho/target/release/cancho authority/basket_driver.ceiling tests/basket_driver.cho src/reach.cho src/sim.cho src/ik.cho src/kinematics.cho src/so101.cho src/calibration.cho src/safety.cho
+          python3 tests/basket_check.py build/basket_driver build/reach_env | tee /tmp/basket.txt
+          test "$(grep -c '^ok' /tmp/basket.txt)" = 7
