@@ -20,7 +20,8 @@ import camfit;
 //
 // or, with nothing else, `refused rows <n>` (fewer than eight rows to fit on; exit 1), `refused alike` (the rows do not
 // fix a camera; exit 1), or `refused shape` (a token that is not a whole number, a row cut short, a first number not 1
-// or 2, more than 200 rows; exit 2). Standard input and the console, nothing else.
+// or 2, more than 200 rows, words that are not `--height` and a whole number of 0 or more; exit 2). Standard input,
+// the command line and the console, nothing else.
 
 fn most_rows() -> [] int {
     return 200;
@@ -74,8 +75,55 @@ fn sqrt_of(x: float) -> [] float {
     return sqrt(x);
 }
 
-fn run[&i](io: &!i Io) -> [io_read, io_write] int {
+fn is_height_word[&s](s: &s [byte]) -> [] bool {
+    let w = "--height";
+    if len(s) != len(w) {
+        return false;
+    }
+    var i = 0;
+    while i < len(w) {
+        if int_of(s[i]) != int_of(w[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// A whole number of 0 or more, at most nine digits; -1 when it is not one.
+fn height_of[&s](s: &s [byte]) -> [] int {
+    if len(s) == 0 || len(s) > 9 {
+        return -1;
+    }
+    var v = 0;
+    var i = 0;
+    while i < len(s) {
+        let d = int_of(s[i]) - '0';
+        if d < 0 || d > 9 {
+            return -1;
+        }
+        v = v * 10 + d;
+        i = i + 1;
+    }
+    return v;
+}
+
+fn run[&i, &g](io: &!i Io, args: &g Args) -> [io_read, io_write, args] int {
     var status = 0;
+    var held = false;
+    var height = 0;
+    var words = true;
+    if arg_count(args) == 3 && is_height_word(arg(args, 1)) {
+        height = height_of(arg(args, 2));
+        held = height >= 0;
+        words = held;
+    } else if arg_count(args) != 1 {
+        words = false;
+    }
+    if !words {
+        say(io, "refused shape\n");
+        return 2;
+    }
     region r {
         let rows = alloc_slice[r](most_rows() * camfit.row_size(), 0.0);
         let role = alloc_slice[r](most_rows(), 0);
@@ -130,7 +178,7 @@ fn run[&i](io: &!i Io) -> [io_read, io_write] int {
             status = 1;
         } else {
             let model = alloc_slice[r](camfit.model_size(), 0.0);
-            let got = camfit.fit(rows, fitted, model);
+            let got = camfit.fit(rows, fitted, held, float_of(height) / 1000000.0, model);
             if got != 0 {
                 say(io, "refused alike\n");
                 status = 1;
@@ -150,6 +198,16 @@ fn run[&i](io: &!i Io) -> [io_read, io_write] int {
                     io.print_int(io, rounded(model[k] * 1000000000.0));
                     k = k + 1;
                 }
+                io.newline(io);
+                say(io, "camera");
+                k = 15;
+                while k < 18 {
+                    say(io, " ");
+                    io.print_int(io, rounded(model[k] * 1000000.0));
+                    k = k + 1;
+                }
+                say(io, " ");
+                io.print_int(io, rounded(model[18] * 1000.0));
                 io.newline(io);
                 let at = alloc_slice[r](2, 0.0);
                 let angles = alloc_slice[r](5, 0.0);
@@ -236,11 +294,13 @@ fn main(world: World) -> [] int {
     release(heap);
     release(signals);
     release(exec);
-    release(args);
     var status = 0;
-    borrow mut io as &!i in {
-        status = run(i);
+    borrow args as &g in {
+        borrow mut io as &!i in {
+            status = run(i, g);
+        }
     }
+    release(args);
     release(io);
     return status;
 }
