@@ -211,8 +211,9 @@ pub fn basket_tries() -> [] int {
     return 200;
 }
 
-// Whether a pose is one of the basket's: the tips at x 0.14 to 0.16, y -0.06 to -0.02, z 0.08 to 0.17 m (the
-// arm's frame; the basket's rim is near z 0), the gripper pointing down (its last link within 40 degrees of the
+// Whether a pose is one of the basket's: the tips at x 0.14 to 0.16, y -0.06 to -0.02, z 0.10 to 0.17 m (the
+// arm's frame; the basket's rim is near z 0; below 10 cm the gripper's capsule and the margin leave a trained policy
+// under a centimetre over the tray, and it was refused there: cancho-os docs/rounds.md, D1), the gripper pointing down (its last link within 40 degrees of the
 // vertical), and the safety core finding no hit on the tower or the tray, which is the basket, at the left mount.
 pub fn in_basket[&d](degrees: &d [float]) -> [] bool {
     if len(degrees) < so101.moving() {
@@ -227,7 +228,7 @@ pub fn in_basket[&d](degrees: &d [float]) -> [] bool {
         let x = pts[t];
         let y = pts[t + 1];
         let z = pts[t + 2];
-        if x < 0.14 || x > 0.16 || y < -0.06 || y > -0.02 || z < 0.08 || z > 0.17 {
+        if x < 0.14 || x > 0.16 || y < -0.06 || y > -0.02 || z < 0.10 || z > 0.17 {
             return false;
         }
         let dx = x - pts[t - 3];

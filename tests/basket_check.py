@@ -4,7 +4,7 @@ in numpy, and `reach_env --basket` and `--half` through their pipe.
 
     python3 tests/basket_check.py <build/basket_driver> <build/reach_env>
 
-A pose is one of the basket's when the gripper's tips are at x 0.14 to 0.16, y -0.06 to -0.02, z 0.08 to 0.17 m in
+A pose is one of the basket's when the gripper's tips are at x 0.14 to 0.16, y -0.06 to -0.02, z 0.10 to 0.17 m in
 the arm's frame, its last link points down within 40 degrees of the vertical, the tips are inside the workspace
 bound, and no capsule of the arm comes within the margin of the tower or the tray (safety.cho's geometry, at the left
 mount). Here the kinematics are the URDF's (as tests/fitcam_check.py reads them), the distances are computed
@@ -38,7 +38,7 @@ TOWER = (np.array([-0.135, 0.0, 0.76]), np.array([-0.135, 0.0, 1.168]), 0.04)
 TRAY_HALF = np.array([0.175, 0.225])
 TRAY_Z = 0.76
 MARGIN = 0.01
-ZONE = ((0.14, 0.16), (-0.06, -0.02), (0.08, 0.17))
+ZONE = ((0.14, 0.16), (-0.06, -0.02), (0.10, 0.17))
 DOWN = -0.766
 READY = [19, -59, 29, 97, 8]   # reach.ready
 

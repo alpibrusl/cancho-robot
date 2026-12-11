@@ -144,7 +144,7 @@ refused. That is a policy in the simulator; what it does on the arm is cancho-os
 
 Round 6 (cancho-os `docs/rounds.md`) adds a second place targets are drawn: `reach_env --basket` draws them over the
 basket the arm stands in, where the gripper comes down on a target from above (`reach.in_basket`: the tips at x 14 to
-16 cm, y -6 to -2 cm, z 8 to 17 cm, the gripper within 40 degrees of pointing down, nothing hit at the left mount),
+16 cm, y -6 to -2 cm, z 10 to 17 cm, the gripper within 40 degrees of pointing down, nothing hit at the left mount),
 and lets the request reach the wider box that holds rest, those poses and the way between. `--half` draws an odd
 seed's target there and an even seed's as before, to the byte. Stage 0's environments are unchanged.
 `tests/basket_check.py` holds `in_basket` and `clear_at_left` to numpy's arithmetic and the flags to their pipe.
