@@ -227,7 +227,7 @@ jobs:
           test "$(grep -c '^ok' /tmp/spot.txt)" = 13
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/spot.ceiling tools/spot.cho src/spot.cho
 
-      - name: camera calibration, fitcam against scipy and poses against its walk (cancho-os docs/camera-reach.md, C2; eleven and nine checks) and their ceilings
+      - name: camera calibration, fitcam against scipy and poses against its walk (cancho-os docs/camera-reach.md, C2; eleven and ten checks) and their ceilings
         working-directory: robot
         run: |
           pip install scipy
@@ -237,7 +237,7 @@ jobs:
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/fitcam.ceiling tools/fitcam.cho src/camfit.cho src/kinematics.cho src/so101.cho
           ../cancho/target/release/cancho build --std tools/poses.cho src/safety.cho src/kinematics.cho src/so101.cho -o build/poses
           python3 tests/poses_check.py build/poses | tee /tmp/poses.txt
-          test "$(grep -c '^ok' /tmp/poses.txt)" = 9
+          test "$(grep -c '^ok' /tmp/poses.txt)" = 10
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/poses.ceiling tools/poses.cho src/safety.cho src/kinematics.cho src/so101.cho
 
       - name: Build `reach`, the first task's baselines, and hold it to its ceiling (arguments, the console, the heap)
@@ -263,3 +263,11 @@ jobs:
         run: |
           python3 tests/reach_env_check.py build/reach_env build/reach | tee /tmp/reach_env.txt
           test "$(grep -c '^ok' /tmp/reach_env.txt)" = 6
+
+      - name: Round 6's targets over the basket, against numpy, and `--basket`/`--half` through the pipe (cancho-os docs/rounds.md, D1; seven checks) and the driver's ceiling
+        working-directory: robot
+        run: |
+          ../cancho/target/release/cancho build --std tests/basket_driver.cho src/reach.cho src/sim.cho src/ik.cho src/kinematics.cho src/so101.cho src/calibration.cho src/safety.cho -o build/basket_driver
+          python3 tests/authority_check.py ../cancho/target/release/cancho authority/basket_driver.ceiling tests/basket_driver.cho src/reach.cho src/sim.cho src/ik.cho src/kinematics.cho src/so101.cho src/calibration.cho src/safety.cho
+          python3 tests/basket_check.py build/basket_driver build/reach_env | tee /tmp/basket.txt
+          test "$(grep -c '^ok' /tmp/basket.txt)" = 7

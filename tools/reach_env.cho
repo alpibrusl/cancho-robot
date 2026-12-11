@@ -8,8 +8,10 @@ import so101;
 // `reach_env` -- the first task behind a pipe, for a trainer that is another program (docs/sim.md, section 7;
 // cancho-rl's C1): `envs` environments of `src/reach.cho`, stepped together, each begun again when it ends.
 //
-//     reach_env <envs> <seed> [<25 numbers: a model>]
+//     reach_env [--basket | --half] <envs> <seed> [<25 numbers: a model>]
 //
+// The targets are drawn in stage 0's box, or with `--basket` in the basket (round 6, cancho-os docs/rounds.md), or
+// with `--half` in the basket for an odd seed and in stage 0's box for an even one.
 // The joints are `sim.left_model`'s unless a model is given: delay, gain, most ticks, dead band and offset of each
 // joint in turn, as `sim` takes them, so that a trainer can try a candidate fit before it is put in the source.
 // Environment i begins with seed + i; each time one ends it begins again with the next seed not yet used, so a run
@@ -128,7 +130,41 @@ fn observation[&i, &w, &f, &p](io: &!i Io, whole: &w [int], real: &f [float], e:
     return 0;
 }
 
-fn go[&i, &w, &f, &c, &g](io: &!i Io, envs: int, seed: int, whole: &!w [int], real: &!f [float], actions: &!c [float], given: &g [int]) -> [io_read, io_write] int {
+// The zone of an environment begun with `seed`, for the run's `mode` (0 stage 0, 1 `--basket`, 2 `--half`).
+fn zone_for(mode: int, seed: int) -> [] int {
+    if mode == 1 || mode == 2 && seed % 2 == 1 {
+        return reach.basket();
+    }
+    return reach.stage_zero();
+}
+
+// The run's mode from its first word: 1 for `--basket`, 2 for `--half`, else 0, and the word is then read as the
+// number of environments (any other word that begins with `-` is refused there, as not a number).
+fn mode_of[&s](s: &s [byte]) -> [] int {
+    if same(s, "--basket") {
+        return 1;
+    }
+    if same(s, "--half") {
+        return 2;
+    }
+    return 0;
+}
+
+fn same[&s, &t](s: &s [byte], t: &t [byte]) -> [] bool {
+    if len(s) != len(t) {
+        return false;
+    }
+    var i = 0;
+    while i < len(s) {
+        if s[i] != t[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn go[&i, &w, &f, &c, &g](io: &!i Io, mode: int, envs: int, seed: int, whole: &!w [int], real: &!f [float], actions: &!c [float], given: &g [int]) -> [io_read, io_write] int {
     region r {
         let model = alloc_slice[r](25, 0);
         let spans = alloc_slice[r](10, 0);
@@ -150,7 +186,7 @@ fn go[&i, &w, &f, &c, &g](io: &!i Io, envs: int, seed: int, whole: &!w [int], re
         io.newline(io);
         var e = 0;
         while e < envs {
-            reach.reset(whole, real, e, following, model);
+            reach.reset_in(whole, real, e, following, model, zone_for(mode, following));
             following = following + 1;
             observation(io, whole, real, e, spans);
             e = e + 1;
@@ -186,7 +222,7 @@ fn go[&i, &w, &f, &c, &g](io: &!i Io, envs: int, seed: int, whole: &!w [int], re
                 io.print_int(io, rounded(reach.distance(whole, real, e, spans) * 1000000.0));
                 putchar(io, ' ');
                 if reach.over(whole, e) {
-                    reach.reset(whole, real, e, following, model);
+                    reach.reset_in(whole, real, e, following, model, zone_for(mode, following));
                     following = following + 1;
                 }
                 observation(io, whole, real, e, spans);
@@ -199,12 +235,20 @@ fn go[&i, &w, &f, &c, &g](io: &!i Io, envs: int, seed: int, whole: &!w [int], re
 }
 
 fn run[&h, &i, &g](heap: &!h Heap, io: &!i Io, args: &g Args) -> [heap, io_read, io_write, args] int {
-    if arg_count(args) != 3 && arg_count(args) != 3 + 25 {
-        say(io, "usage: reach_env <envs> <seed> [<25 numbers: a model>]\n");
+    var mode = 0;
+    if arg_count(args) > 1 {
+        mode = mode_of(arg(args, 1));
+    }
+    var first = 1;
+    if mode > 0 {
+        first = 2;
+    }
+    if arg_count(args) != first + 2 && arg_count(args) != first + 2 + 25 {
+        say(io, "usage: reach_env [--basket | --half] <envs> <seed> [<25 numbers: a model>]\n");
         return 2;
     }
-    let envs = number(arg(args, 1));
-    let seed = number(arg(args, 2));
+    let envs = number(arg(args, first));
+    let seed = number(arg(args, first + 1));
     if envs < 1 || envs > 100000 || seed < 0 {
         say(io, "reach_env: 1 to 100000 environments; a seed\n");
         return 2;
@@ -220,10 +264,10 @@ fn run[&h, &i, &g](heap: &!h Heap, io: &!i Io, args: &g Args) -> [heap, io_read,
                 region r {
                     let model = alloc_slice[r](25, 0);
                     sim.left_model(model);
-                    if arg_count(args) == 3 + 25 {
+                    if arg_count(args) == first + 2 + 25 {
                         var k = 0;
                         while k < 25 {
-                            model[k] = signed(arg(args, 3 + k));
+                            model[k] = signed(arg(args, first + 2 + k));
                             k = k + 1;
                         }
                     }
@@ -236,7 +280,7 @@ fn run[&h, &i, &g](heap: &!h Heap, io: &!i Io, args: &g Args) -> [heap, io_read,
                         q = q + 1;
                     }
                     if words && sim.model_ok(model) {
-                        status = go(io, envs, seed, contents(w), contents(f), contents(c), model);
+                        status = go(io, mode, envs, seed, contents(w), contents(f), contents(c), model);
                     } else {
                         say(io, "reach_env: the model is not one (sim.model_ok)\n");
                         status = 2;
