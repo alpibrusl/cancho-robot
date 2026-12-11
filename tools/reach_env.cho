@@ -132,7 +132,7 @@ fn observation[&i, &w, &f, &p](io: &!i Io, whole: &w [int], real: &f [float], e:
 
 // The zone of an environment begun with `seed`, for the run's `mode` (0 stage 0, 1 `--basket`, 2 `--half`).
 fn zone_for(mode: int, seed: int) -> [] int {
-    if mode == 1 || (mode == 2 && seed % 2 == 1) {
+    if mode == 1 || mode == 2 && seed % 2 == 1 {
         return reach.basket();
     }
     return reach.stage_zero();
