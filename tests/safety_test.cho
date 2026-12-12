@@ -471,12 +471,15 @@ fn jaw_verdict(a1: float, a2: float, a3: float, a4: float, a5: float, open_deg: 
 }
 
 fn test_the_open_jaw_is_judged() -> [] int {
-    // The poses of the test above (2026-12-11 and 12). Round the cap, 19 mm up, the shut gripper is clear and the
-    // open jaw's tip is 1 to 7 mm over the tray's plane: refused. 2 cm further up it is clear at 62.7 degrees (49 %).
+    // The poses of the test above (2026-12-11 and 12). Round the cap, 19 mm up, the jaw opens sideways, towards the
+    // tower: clear. With the wrist turned a quarter (98.4) it opens forward, the way the gripper leans, and its tip is 1
+    // to 7 mm over the tray's plane: refused, though shut it is clear.
     test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 8.4, 0.0), safety.rule_ok());
-    test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 8.4, 4.9), safety.rule_ok());
-    test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 8.4, 30.0), safety.rule_collision_tray());
-    test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 8.4, 62.7), safety.rule_collision_tray());
+    test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 8.4, 30.0), safety.rule_ok());
+    test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 98.4, 0.0), safety.rule_ok());
+    test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 98.4, 4.9), safety.rule_ok());
+    test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 98.4, 30.0), safety.rule_collision_tray());
+    test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 98.4, 62.7), safety.rule_collision_tray());
     test.assert_eq(jaw_verdict(11.0, -31.8, 52.5, 89.6, 8.4, 0.0), safety.rule_ok());
     return 0;
 }
@@ -486,7 +489,10 @@ fn test_the_jaw_is_where_the_tape_had_it() -> [] int {
     region a {
         let q = alloc_slice[a](5, 0.0);
         let t = alloc_slice[a](16, 0.0);
+        // the frame the jaw is drawn in: the wrist at the robot's zero, which is the URDF's -90
+        q[4] = -90.0;
         test.assert_eq(kinematics.forward(q, t), 0);
+        q[4] = 0.0;
         test.assert_eq(safety.jaw_count(4.9), 0);
         test.assert_eq(safety.jaw_count(62.7), 7);
         test.assert_eq(safety.jaw_count(500.0), 14);
@@ -509,6 +515,30 @@ fn test_the_jaw_is_where_the_tape_had_it() -> [] int {
     return 0;
 }
 
+fn test_the_jaw_opens_towards_the_tower_at_rest() -> [] int {
+    // The owner's photograph from above, the arm at rest (2026-12-12): the left arm's moving jaw is on the tower's side
+    // of the fixed one, at lower y, and no more than a few degrees off that line.
+    region a {
+        let q = alloc_slice[a](5, 0.0);
+        q[0] = 4.4;
+        q[1] = -100.9;
+        q[2] = 96.5;
+        q[3] = -94.9;
+        q[4] = 8.4;
+        let caps = alloc_slice[a](7, safety.Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
+        let m = mount_left();
+        borrow m as &mm in {
+            test.assert_eq(safety.jaw_capsules(q, 62.7, mm, caps, 0), 0);
+        }
+        // the widest one's tip from the one nearest shut
+        let dx = caps[0].bx - caps[6].bx;
+        let dy = caps[0].by - caps[6].by;
+        test.assert(dy < -0.05);
+        test.assert(math.fabs(dx) < 0.25 * math.fabs(dy));
+    }
+    return 0;
+}
+
 fn test_approve_refuses_a_step_the_open_jaw_would_hit_in() -> [] int {
     region a {
         let req = alloc_slice[a](5, 0.0);
@@ -524,7 +554,7 @@ fn test_approve_refuses_a_step_the_open_jaw_would_hit_in() -> [] int {
         req[1] = -31.6;
         req[2] = 60.0;
         req[3] = 80.3;
-        req[4] = 8.4;
+        req[4] = 98.4;
         var i = 0;
         while i < 5 {
             cur[i] = req[i];

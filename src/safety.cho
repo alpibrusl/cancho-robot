@@ -454,6 +454,15 @@ pub fn jaw_back() -> [] float {
     return 0.0747274;
 }
 
+// Joint 5's zero on this robot's left arm, in the URDF's degrees. LeRobot's calibration puts a joint's zero where the
+// person held it, and the kinematics, held to the URDF, cannot tell: the gripper's tip is nearly on the wrist's axis. The
+// jaw can. At rest, from above, the moving jaw is on the tower's side of the fixed one, some 5 degrees back of square
+// (the owner's photograph, 2026-12-12); this has it 8 degrees back, and two photographs over the bottle agree. Good to
+// some 10 degrees. The right arm's is not measured.
+pub fn wrist_zero_deg() -> [] float {
+    return -90.0;
+}
+
 // Half the jaw's width, along its pivot: it is about 3 cm wide.
 pub fn jaw_radius() -> [] float {
     return 0.015;
@@ -492,7 +501,17 @@ pub fn jaw_capsules[&d, &m, &c](degrees: &d [float], open_deg: float, mount: &m 
     }
     region a {
         let t = alloc_slice[a](16, 0.0);
-        if kinematics.forward(degrees, t) != 0 {
+        if len(degrees) < so101.moving() {
+            return -1;
+        }
+        let turned = alloc_slice[a](so101.moving(), 0.0);
+        var j = 0;
+        while j < so101.moving() {
+            turned[j] = degrees[j];
+            j = j + 1;
+        }
+        turned[4] = turned[4] + wrist_zero_deg();
+        if kinematics.forward(turned, t) != 0 {
             return -1;
         }
         var open = open_deg;

@@ -171,6 +171,8 @@ def reference_verdict(collision, model, side, q, other, with_tray):
 # The moving jaw: 3 cm wide, a capsule for where it is and one each 10 degrees on its way shut, none under 5.
 JAW_RADIUS = 0.015
 JAW_SHUT, JAW_MOST, JAW_STEP = 5.0, 130.0, 10.0
+# joint 5's zero on the robot, in the URDF's degrees (photographs, 2026-12-12)
+WRIST_ZERO = -90.0
 
 
 def joint_chain():
@@ -211,7 +213,7 @@ def reference_jaw(collision, model, side, q, open_deg):
         return []
     arm, gripper, tip_joint = joint_chain()
     frame = ([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0.0, 0.0, 0.0])
-    for o, deg in zip(arm, q):
+    for o, deg in zip(arm, list(q[:4]) + [q[4] + WRIST_ZERO]):
         frame = after(frame, o, math.radians(deg))
     tip = after(frame, tip_joint)[1]
     shut = after(frame, gripper)
