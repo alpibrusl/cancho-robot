@@ -218,7 +218,14 @@ pub fn link_radius(i: int) -> [] float {
     if i == 5 {
         return 0.055;
     } // gripper_link
-    return 0.065; // gripper_frame_link (i == 6)
+    return 0.035; // gripper_frame_link (i == 6): the wrist's block is 7 cm across (measured 2026-12-12; was 0.065)
+}
+
+// The gripper's capsule ends at its tip: its segment stops one radius short of gripper_frame_link, so the round end
+// reaches the tip and no further. The jaws end there; a capsule round the whole segment reached a radius past it,
+// under a gripper pointing down, and refused poses that are clear (cancho-os docs/rounds.md, round 7).
+pub fn tip_link() -> [] int {
+    return 6;
 }
 
 pub fn mounted_links() -> [] int {
@@ -410,10 +417,21 @@ pub fn arm_capsules[&d, &m, &c](degrees: &d [float], mount: &m Mount, caps: &!c 
             let ax = mount.x + pts[i * 3];
             let ay = mount.y + pts[i * 3 + 1];
             let az = mount.z + pts[i * 3 + 2];
-            let bx = mount.x + pts[(i + 1) * 3];
-            let by = mount.y + pts[(i + 1) * 3 + 1];
-            let bz = mount.z + pts[(i + 1) * 3 + 2];
-            caps[i] = Capsule { ax: ax, ay: ay, az: az, bx: bx, by: by, bz: bz, radius: link_radius(i + 1) };
+            var bx = mount.x + pts[(i + 1) * 3];
+            var by = mount.y + pts[(i + 1) * 3 + 1];
+            var bz = mount.z + pts[(i + 1) * 3 + 2];
+            let r = link_radius(i + 1);
+            if i + 1 == tip_link() {
+                let length = sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay) + (bz - az) * (bz - az));
+                var keep = 0.0;
+                if length > r {
+                    keep = (length - r) / length;
+                }
+                bx = ax + (bx - ax) * keep;
+                by = ay + (by - ay) * keep;
+                bz = az + (bz - az) * keep;
+            }
+            caps[i] = Capsule { ax: ax, ay: ay, az: az, bx: bx, by: by, bz: bz, radius: r };
             i = i + 1;
         }
     }
