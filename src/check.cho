@@ -346,7 +346,7 @@ pub fn answer[&h, &s](heap: &!h Heap, line: &s [byte]) -> [heap] (buffer.Buffer,
         }
         let mount = safety.Mount { x: -0.135, y: y, z: 0.76, yaw_deg: 0.0 };
         borrow mount as &m in {
-            let rule = safety.approve(request, current, lim, m, other, 0, 100, goals, scale, joint);
+            let rule = safety.approve(request, current, lim, m, other, 0.0, 0, 100, goals, scale, joint);
             if rule != safety.rule_ok() {
                 let idx = rules.index_of_safety(rule);
                 let e = error_object(heap, idx, joint[0]);

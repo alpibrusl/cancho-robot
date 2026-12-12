@@ -167,7 +167,7 @@ pub fn asked[&t, &r, &s, &g, &j](ticks: &t [int], request: &r [float], spans: &s
         let mount = left_mount();
         var rule = safety.rule_ok();
         borrow mount as &m in {
-            rule = safety.approve(request, current, limits, m, other, 0, cycle_ms(), approved, scale, joint);
+            rule = safety.approve(request, current, limits, m, other, 0.0, 0, cycle_ms(), approved, scale, joint);
         }
         if rule != safety.rule_ok() {
             return rule;

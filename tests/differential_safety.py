@@ -23,6 +23,11 @@ What is compared, and what deliberately is not:
   lex-robot's collision model; the recorded poses and the two regressions (#217's jump, #218's frame mix-up) are
   the cancho tests' fixtures instead (tests/safety_test.cho).
 
+- The open jaw (2026-12-12) is not in lex-robot's model. Here it is built apart from src/safety.cho: the whole chain is
+  walked again from the URDF with its sixth joint, `gripper`, turned by the opening, and the point of the moving jaw that
+  meets the tip when shut is followed. The reference's own distances then judge that capsule against the tower and the
+  cart, beside the arm's.
+
 Usage:  python3 tests/differential_safety.py build/safety_driver [--cases N] [--seed S] [--collision-py DIR]
 
 `--collision-py` defaults to a sibling checkout of lex-robot (sidecar/); pass it explicitly in CI.
@@ -163,6 +168,122 @@ def reference_verdict(collision, model, side, q, other, with_tray):
     return "collision.other", open_
 
 
+# The moving jaw: 3 cm wide, a capsule for where it is and one each 10 degrees on its way shut, none under 5.
+JAW_RADIUS = 0.015
+JAW_SHUT, JAW_MOST, JAW_STEP = 5.0, 130.0, 10.0
+
+
+def joint_chain():
+    """Each joint from base_link to the moving jaw, read from the URDF: (xyz, rpy), and gripper_frame_link's."""
+    joints = {j.get("name"): j for j in ET.parse(URDF).getroot().findall("joint")}
+
+    def origin(name):
+        o = joints[name].find("origin")
+        return tuple([float(v) for v in o.get(k).split()] for k in ("xyz", "rpy"))
+
+    return [origin(n) for n in ARM_JOINTS], origin("gripper"), origin("gripper_frame_joint")
+
+
+def rotation(axis, q):
+    c, s = math.cos(q), math.sin(q)
+    return {"x": [[1, 0, 0], [0, c, -s], [0, s, c]], "y": [[c, 0, s], [0, 1, 0], [-s, 0, c]],
+            "z": [[c, -s, 0], [s, c, 0], [0, 0, 1]]}[axis]
+
+
+def product(a, b):
+    return [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+
+def moved(frame, v):
+    r, t = frame
+    return [t[i] + sum(r[i][k] * v[k] for k in range(3)) for i in range(3)]
+
+
+def after(frame, origin, q=0.0):
+    xyz, (roll, pitch, yaw) = origin
+    r = product(rotation("z", yaw), product(rotation("y", pitch), rotation("x", roll)))
+    return product(product(frame[0], r), rotation("z", q)), moved(frame, xyz)
+
+
+def reference_jaw(collision, model, side, q, open_deg):
+    """The jaw's capsules for the arm at `q`, in the robot's frame, the widest first."""
+    if open_deg < JAW_SHUT:
+        return []
+    arm, gripper, tip_joint = joint_chain()
+    frame = ([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0.0, 0.0, 0.0])
+    for o, deg in zip(arm, q):
+        frame = after(frame, o, math.radians(deg))
+    tip = after(frame, tip_joint)[1]
+    shut = after(frame, gripper)
+    # the tip in the shut jaw's frame, and the pivot's axis brought to the tip's plane
+    local = [sum(shut[0][k][i] * (tip[k] - shut[1][k]) for k in range(3)) for i in range(3)]
+    caps = []
+    at = min(open_deg, JAW_MOST)
+    while at > -1e-12 and len(caps) < int(min(open_deg, JAW_MOST) / JAW_STEP) + 1:
+        jaw = after(frame, gripper, math.radians(at))
+        pivot, end = moved(jaw, [0.0, 0.0, local[2]]), moved(jaw, local)
+        keep = 1.0 - JAW_RADIUS / math.dist(pivot, end)
+        end = [pivot[i] + (end[i] - pivot[i]) * keep for i in range(3)]
+        mount = model.mounts[side]
+        caps.append(collision.Capsule(mount.transform(pivot), mount.transform(end), JAW_RADIUS, f"{side}_jaw"))
+        at -= JAW_STEP
+    return caps
+
+
+def compare_jaw(collision, model, driver, rng, cases):
+    """The verdict with the jaw open, and each of its capsules' clearances, against the reference's. The URDF's pivot
+    has roundings of a hundredth of a millimetre that src/safety.cho's two numbers leave out: NEAR allows them."""
+    near = 5e-5
+    rows, lines = [], []
+    for n in range(cases):
+        side = ("left", "right")[rng.randrange(2)]
+        # half of them low over the tray with the gripper down, where the jaw decides
+        if n % 2:
+            q = [rng.uniform(-40, 40), rng.uniform(-35, 10), rng.uniform(20, 65), rng.uniform(60, 95), rng.uniform(-30, 30)]
+        else:
+            q = [rng.uniform(-120.0, 120.0) for _ in range(5)]
+        rows.append((side, q, rng.choice([0.0, 4.9, rng.uniform(5.0, 70.0), rng.uniform(5.0, 140.0)])))
+        lines.append("jaw " + " ".join([side[0]] + [str(bits(x)) for x in q] + [str(bits(rows[-1][2]))]))
+    out = subprocess.run([driver], input="\n".join(lines) + "\n", capture_output=True, text=True, check=True)
+    answers = out.stdout.splitlines()
+    bad, decided, left_open = [], 0, 0
+    if len(answers) != len(rows):
+        return [("jaw count", len(answers), len(rows))], 0, 0
+    for (side, q, open_deg), answer in zip(rows, answers):
+        jaw = reference_jaw(collision, model, side, q, open_deg)
+        words = answer.split()
+        got = [unbits(x) for x in words[1:]]
+        if len(got) != 2 * len(jaw):
+            bad.append(("jaw capsules", side, q, open_deg, len(got), len(jaw)))
+            continue
+        gaps, unsure = [], False
+        for i, c in enumerate(model.arm_capsules(side, q) + jaw):
+            if i > 0:
+                gaps.append((collision.capsule_clearance(c, model.tower), 0.0, "collision.tower"))
+            if i >= collision.MOUNTED_LINKS:
+                gaps.append((model._cart_clearance(c), slack(c), "collision.tray"))
+        for i, c in enumerate(jaw):
+            d = collision.capsule_clearance(c, model.tower)
+            if abs(got[2 * i] - d) > near:
+                bad.append(("jaw tower", side, q, open_deg, i, got[2 * i], d))
+            d = model._cart_clearance(c)
+            if not d - near <= got[2 * i + 1] <= d + slack(c) + near:
+                bad.append(("jaw cart", side, q, open_deg, i, got[2 * i + 1], d))
+        hits = sorted(g for g in gaps if g[0] < model.margin)
+        unsure = any(model.margin - s - near <= d < model.margin + near for d, s, _ in gaps)
+        unsure = unsure or any(h[2] != hits[0][2] and h[0] - hits[0][0] <= hits[0][1] + h[1] + near for h in hits[1:])
+        want = hits[0][2] if hits else "clear"
+        ours = OURS.get(int(words[0]), words[0])
+        if ours != want:
+            if unsure:
+                left_open += 1
+            else:
+                bad.append(("jaw verdict", side, q, open_deg, ours, want))
+        shut = [g for g in gaps[:len(gaps) - 2 * len(jaw)] if g[0] < model.margin]
+        decided += bool(hits) and not shut
+    return bad, decided, left_open
+
+
 def mount_row(q, other):
     row = [str(bits(x)) for x in q]
     if other is None:
@@ -250,6 +371,13 @@ def main():
             if not (d_ref - EPS <= ours[i] <= hi + EPS):
                 clearance.append((side, q, i, ours[i], d_ref, hi))
             worst_gap = max(worst_gap, ours[i] - d_ref)
+
+    bad, decided, left_open = compare_jaw(collision, model, args.driver, rng, max(args.cases, 400))
+    print(f"open jaw: {max(args.cases, 400)} poses, {decided} refused for the jaw alone; {len(bad)} differences, "
+          f"{left_open} verdicts the reference's bound leaves open")
+    if not decided:
+        bad.append(("no pose was refused for the jaw alone: the open jaw was not tried",))
+    mismatch += bad
 
     print(f"safety: {len(cases)} poses ({tray_hits} refused for the cart by the reference); "
           f"{len(mismatch)} verdict mismatches, {open_cases} verdicts the reference's bound leaves open; "

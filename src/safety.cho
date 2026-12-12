@@ -402,7 +402,8 @@ pub fn tray_clearance[&a](c: &a Capsule) -> [] float {
 // ── the arm's capsules ───────────────────────────────────────────────────────────────────────────────────
 
 // The arm's skeleton in the shared robot frame, for the five joint angles in `degrees`: one capsule per pair of
-// consecutive link frames (six capsules over seven frames). `caps` holds six Capsule values.
+// consecutive link frames (six capsules over seven frames). `caps` holds six Capsule values, or more: the first six
+// are written.
 pub fn arm_capsules[&d, &m, &c](degrees: &d [float], mount: &m Mount, caps: &!c [Capsule]) -> [] int {
     if len(degrees) < so101.moving() || len(caps) < so101.transforms() {
         return -1;
@@ -436,6 +437,105 @@ pub fn arm_capsules[&d, &m, &c](degrees: &d [float], mount: &m Mount, caps: &!c 
         }
     }
     return 0;
+}
+
+// ── the open jaw ─────────────────────────────────────────────────────────────────────────────────────────
+
+// The moving jaw turns about its pivot, away from the fixed one, so an open gripper reaches out to one side of the
+// gripper's capsule, and past 20 degrees or so a few millimetres below the tip. It is a capsule from the pivot to the
+// jaw's tip, its round end at the tip. The pivot is the URDF's joint `gripper`, seen from gripper_frame_link and put in
+// the plane the jaws meet in: 2.81 cm to the side, 7.47 cm back. With the jaws measured on this robot at 62.7 degrees
+// from shut (2026-12-12), the URDF's gap is 8.2 cm and the tape's some 8 cm.
+pub fn jaw_side() -> [] float {
+    return 0.0281;
+}
+
+pub fn jaw_back() -> [] float {
+    return 0.0747274;
+}
+
+// Half the jaw's width, along its pivot: it is about 3 cm wide.
+pub fn jaw_radius() -> [] float {
+    return 0.015;
+}
+
+// Under this the jaw is inside the gripper's own capsule.
+pub fn jaw_shut_deg() -> [] float {
+    return 5.0;
+}
+
+pub fn jaw_most_deg() -> [] float {
+    return 130.0;
+}
+
+pub fn jaw_step_deg() -> [] float {
+    return 10.0;
+}
+
+// How many capsules stand for a jaw `open_deg` degrees from shut: one where it is, and one each 10 degrees on its way
+// shut, because it may close where the arm is and its tip is lowest part of the way. None when it is shut.
+pub fn jaw_count(open_deg: float) -> [] int {
+    if open_deg < jaw_shut_deg() {
+        return 0;
+    }
+    if open_deg > jaw_most_deg() {
+        return truncate(jaw_most_deg() / jaw_step_deg()) + 1;
+    }
+    return truncate(open_deg / jaw_step_deg()) + 1;
+}
+
+// Those capsules, in the shared robot frame, into caps[at ..]. 0, or -1 if there is no room or the pose is not one.
+pub fn jaw_capsules[&d, &m, &c](degrees: &d [float], open_deg: float, mount: &m Mount, caps: &!c [Capsule], at: int) -> [] int {
+    let count = jaw_count(open_deg);
+    if at < 0 || len(caps) < at + count {
+        return -1;
+    }
+    region a {
+        let t = alloc_slice[a](16, 0.0);
+        if kinematics.forward(degrees, t) != 0 {
+            return -1;
+        }
+        var open = open_deg;
+        if open > jaw_most_deg() {
+            open = jaw_most_deg();
+        }
+        let length = sqrt(jaw_side() * jaw_side() + jaw_back() * jaw_back());
+        let keep = (length - jaw_radius()) / length;
+        var i = 0;
+        while i < count {
+            let q = kinematics.radians(open - jaw_step_deg() * float_of(i));
+            // from the pivot to the jaw's tip, in gripper_frame_link's axes: z is the way the gripper points, and the
+            // jaw opens towards -x
+            let x = (jaw_side() * math.cos(q) - jaw_back() * math.sin(q)) * keep - jaw_side();
+            let z = (jaw_back() * math.cos(q) + jaw_side() * math.sin(q)) * keep - jaw_back();
+            let px = 0.0 - jaw_side();
+            let pz = 0.0 - jaw_back();
+            caps[at + i] = Capsule {
+                ax: mount.x + t[3] + t[0] * px + t[2] * pz,
+                ay: mount.y + t[7] + t[4] * px + t[6] * pz,
+                az: mount.z + t[11] + t[8] * px + t[10] * pz,
+                bx: mount.x + t[3] + t[0] * x + t[2] * z,
+                by: mount.y + t[7] + t[4] * x + t[6] * z,
+                bz: mount.z + t[11] + t[8] * x + t[10] * z,
+                radius: jaw_radius(),
+            };
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+// The rule an arm at `degrees` is refused for with its jaw `open_deg` degrees open, against the tower, the tray and the
+// arm whose capsules are `other`: what `approve` asks of a request, and what a gripper asks before it opens.
+pub fn pose_rule[&d, &m, &o](degrees: &d [float], open_deg: float, mount: &m Mount, other: &o [Capsule]) -> [] int {
+    var rule = rule_collision_tower();
+    region a {
+        let caps = alloc_slice[a](so101.transforms() + jaw_count(open_deg), Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
+        if arm_capsules(degrees, mount, caps) == 0 && jaw_capsules(degrees, open_deg, mount, caps, so101.transforms()) == 0 {
+            rule = collision_rule(caps, other, true);
+        }
+    }
+    return rule;
 }
 
 // ── the checks ───────────────────────────────────────────────────────────────────────────────────────────
@@ -607,12 +707,13 @@ pub fn deadman_holds(since_ms: int) -> [] bool {
 
 // The one function every motion goes through. `request` is the five goal angles (degrees, LeRobot's), `current`
 // the arm's present angles, `limits` the measured joint limits (min, max per joint), `mount` the arm's mount,
-// `other` the other arm's present angles if it is on the robot, `since_ms` the time since the last fresh request
+// `other` the other arm's present angles if it is on the robot, `jaw_deg` how far this arm's jaw is open, in degrees
+// from shut, `since_ms` the time since the last fresh request
 // from the driving client, and `dt_ms` the cycle time the motion would take. Answers the rule the request was
 // refused with (rule_ok to approve), and writes the approved (possibly speed-clamped) goals into `goals`, the
 // scale applied into `scale` (reported as a clamp), and the refusal's joint index into `joint` (-1 when it has
 // none).
-pub fn approve[&r, &c, &l, &m, &g, &s, &j, &o](request: &r [float], current: &c [float], limits: &l [float], mount: &m Mount, other: &o [float], since_ms: int, dt_ms: int, goals: &!g [float], scale: &!s [float], joint: &!j [int]) -> [] int {
+pub fn approve[&r, &c, &l, &m, &g, &s, &j, &o](request: &r [float], current: &c [float], limits: &l [float], mount: &m Mount, other: &o [float], jaw_deg: float, since_ms: int, dt_ms: int, goals: &!g [float], scale: &!s [float], joint: &!j [int]) -> [] int {
     if len(goals) < so101.moving() || len(scale) < 1 || len(joint) < 1 {
         return rule_joint();
     }
@@ -666,13 +767,9 @@ pub fn approve[&r, &c, &l, &m, &g, &s, &j, &o](request: &r [float], current: &c 
     // slice means the other arm is absent; a non-empty one is judged at ITS OWN mount, mirrored about the
     // robot's centre line.
     region a {
-        let caps = alloc_slice[a](so101.transforms(), Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
-        if arm_capsules(request, mount, caps) != 0 {
-            return rule_collision_tower();
-        }
         if len(other) == 0 {
             let none = alloc_slice[a](0, Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
-            let rule = collision_rule(caps, none, true);
+            let rule = pose_rule(request, jaw_deg, mount, none);
             if rule != rule_ok() {
                 return rule;
             }
@@ -684,7 +781,7 @@ pub fn approve[&r, &c, &l, &m, &g, &s, &j, &o](request: &r [float], current: &c 
                     return rule_collision_other();
                 }
             }
-            let rule = collision_rule(caps, oc, true);
+            let rule = pose_rule(request, jaw_deg, mount, oc);
             if rule != rule_ok() {
                 return rule;
             }
