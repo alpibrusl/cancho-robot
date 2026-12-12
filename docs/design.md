@@ -143,7 +143,7 @@ each with a rule tag and a fixture:
 | joint limits from calibration | `limit.joint` | refuse | calibration files |
 | workspace bound per arm, **in that arm's own frame** [x 0.05..0.45, y -0.35..0.35, z -0.30..0.50 m] | `limit.workspace` | refuse the whole path | lex-robot#218 |
 | IK step that moves a joint further than the distance justifies [15 + 6 per cm, degrees] | `ik.jump` | refuse | lex-robot#217 |
-| capsule collisions: tower, cart (a box over the tray footprint), the other arm, counting only hits the moving arm takes part in | `collision.*` | refuse | lex-robot `collision.py`, #218 |
+| capsule collisions: tower, cart (a box over the tray footprint), the other arm, counting only hits the moving arm takes part in; the tower and the gripper as measured (the gripper 3.5 cm in radius, its capsule ending at the tip: cancho-os round 7) | `collision.*` | refuse | lex-robot `collision.py`, #218 |
 | speed [0.25 m/s at the gripper] | `limit.speed` | clamp, reported as a clamp | lex-robot grant |
 | deadman: no fresh request for [300 ms] from a client that is driving | `deadman` | hold position | lex-robot #195 |
 

@@ -58,6 +58,11 @@ TOWER_BASE = (-0.135, 0.0, 0.76)
 TOWER_TOP = (-0.135, 0.0, 1.168)
 TOWER_RADIUS = 0.04
 
+# The gripper as measured (2026-12-12, cancho-os docs/rounds.md round 7): 7 cm across, so 3.5 cm of radius, and its
+# capsule ends at the tip -- the segment stops one radius short of gripper_frame_link. The reference's own
+# link_radii give 6.5 cm round the whole segment. Its code is run on this capsule, as on the tower.
+GRIPPER_RADIUS = 0.035
+
 # The reference's sampling of a capsule against the cart's box (collision.BOX_SAMPLES; 16 in lex-robot itself).
 REFERENCE_SAMPLES = 256
 
@@ -99,6 +104,19 @@ def load_reference(collision_dir, tmp):
     # The reference's code, on the tower as measured on the robot: its own robot_geometry.json holds an estimate
     # from a URDF, which put the arm's rest pose inside the tower.
     model.tower = collision.Capsule(TOWER_BASE, TOWER_TOP, TOWER_RADIUS, "tower")
+    # And on the gripper as measured: the last capsule thinner, ending at the tip.
+    built = model.arm_capsules
+
+    def measured(side, joints_deg):
+        caps = built(side, joints_deg)
+        c = caps[-1]
+        length = math.dist(c.a, c.b)
+        keep = (length - GRIPPER_RADIUS) / length if length > GRIPPER_RADIUS else 0.0
+        b = tuple(c.a[i] + (c.b[i] - c.a[i]) * keep for i in range(3))
+        caps[-1] = collision.Capsule(c.a, b, GRIPPER_RADIUS, c.name)
+        return caps
+
+    model.arm_capsules = measured
     return collision, model
 
 

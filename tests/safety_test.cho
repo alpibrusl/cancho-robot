@@ -414,3 +414,39 @@ fn test_a_wrist_driven_into_the_tower_is_refused() -> [] int {
     }
     return 0;
 }
+
+// The left arm's verdict, tower and tray, for one pose read on the arm.
+fn left_verdict(a1: float, a2: float, a3: float, a4: float, a5: float) -> [] int {
+    var rule = -1;
+    region a {
+        let req = alloc_slice[a](5, 0.0);
+        req[0] = a1;
+        req[1] = a2;
+        req[2] = a3;
+        req[3] = a4;
+        req[4] = a5;
+        let caps = alloc_slice[a](6, safety.Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
+        let none = alloc_slice[a](0, safety.Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
+        let m = mount_left();
+        borrow m as &mm in {
+            if safety.arm_capsules(req, mm, caps) == 0 {
+                rule = safety.collision_rule(caps, none, true);
+            }
+        }
+    }
+    return rule;
+}
+
+fn test_the_gripper_round_the_bottle_is_clear_and_the_touches_are_not() -> [] int {
+    // Round 7 (cancho-os docs/rounds.md): poses the owner held the arm in, its torque off, read with `arm pose`
+    // five times each (2026-12-11 and 12). Clear in the room: the jaws round a bottle's cap, which stands on a
+    // speaker inside the basket, and the tip resting on the cap. The gripper's capsule was 6.5 cm round a segment
+    // ending at the tip, so it reached 6.5 cm below the tip and refused all three.
+    test.assert_eq(left_verdict(5.5, -31.6, 60.0, 80.3, 8.4), safety.rule_ok());
+    test.assert_eq(left_verdict(11.0, -31.8, 52.5, 89.6, 8.4), safety.rule_ok());
+    test.assert_eq(left_verdict(14.8, -12.9, 37.7, 89.1, 8.4), safety.rule_ok());
+    // The tip touching the basket's rim, and the speaker's top: contacts, which the model must still refuse.
+    test.assert_eq(left_verdict(8.2, 7.1, 24.8, 68.8, 8.7), safety.rule_collision_tray());
+    test.assert_eq(left_verdict(41.2, 7.0, 33.1, 69.2, 8.4), safety.rule_collision_tray());
+    return 0;
+}
