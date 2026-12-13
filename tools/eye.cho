@@ -79,7 +79,6 @@ fn next[&i, &v](io: &!i Io, value: &!v [int]) -> [io_read] int {
     return 1;
 }
 
-
 fn same[&a, &b](a: &a [byte], b: &b [byte]) -> [] bool {
     if len(a) != len(b) {
         return false;
