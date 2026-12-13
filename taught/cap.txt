@@ -1,0 +1,4 @@
+# the ink bottle's cap with a flat blue sticker, the left gripper, 2026-12-13: held ten minutes and lifted (cancho-os docs/gripper.md, 13)
+place 121245 -15745 28100
+projection 295586349 -917637268 473119331 65006333 1000000000 52632351 21039578 68866367 772394 -64440 1657943 215690
+good 3692 -30153 52879 82637 351

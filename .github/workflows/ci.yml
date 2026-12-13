@@ -219,12 +219,12 @@ jobs:
           test "$(grep -c '^ok' /tmp/policy.txt)" = 4
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/policy_driver.ceiling tests/policy_driver.cho src/policy.cho
 
-      - name: spot, a colour in a camera's picture, against numpy (cancho-os docs/camera-reach.md, C1; thirteen checks) and its ceiling
+      - name: spot, a colour in a camera's picture, against numpy (cancho-os docs/camera-reach.md, C1; seventeen checks) and its ceiling
         working-directory: robot
         run: |
           ../cancho/target/release/cancho build --std tools/spot.cho src/spot.cho -o build/spot
           python3 tests/spot_check.py build/spot | tee /tmp/spot.txt
-          test "$(grep -c '^ok' /tmp/spot.txt)" = 13
+          test "$(grep -c '^ok' /tmp/spot.txt)" = 17
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/spot.ceiling tools/spot.cho src/spot.cho
 
       - name: camera calibration, fitcam against scipy and poses against its walk (cancho-os docs/camera-reach.md, C2; eleven and nine checks) and their ceilings
@@ -240,12 +240,14 @@ jobs:
           test "$(grep -c '^ok' /tmp/poses.txt)" = 9
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/poses.ceiling tools/poses.cho src/safety.cho src/kinematics.cho src/so101.cho
 
-      - name: eye, the camera on the gripper, against numpy and scipy (cancho-os docs/gripper.md, section 12; eighteen checks) and its ceiling
+      - name: eye, the camera on the gripper, against numpy and scipy (cancho-os docs/gripper.md, section 12; twenty-four checks) and its ceiling
         working-directory: robot
         run: |
           ../cancho/target/release/cancho build --std tools/eye.cho src/handeye.cho src/camfit.cho src/kinematics.cho src/so101.cho -o build/eye
           python3 tests/eye_check.py build/eye | tee /tmp/eye.txt
-          test "$(grep -c '^ok' /tmp/eye.txt)" = 18
+          test "$(grep -c '^ok' /tmp/eye.txt)" = 24
+          python3 tests/steer_sim.py | tee /tmp/steer.txt
+          test "$(grep -c '^ok' /tmp/steer.txt)" = 7
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/eye.ceiling tools/eye.cho src/handeye.cho src/camfit.cho src/kinematics.cho src/so101.cho
 
       - name: Build `reach`, the first task's baselines, and hold it to its ceiling (arguments, the console, the heap)

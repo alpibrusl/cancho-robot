@@ -200,9 +200,10 @@ pub fn farthest() -> [] float {
 
 // The pose that has the thing where pose `good` had it, once it has moved by `dx`, `dy` metres. The point of the gripper
 // that was at `x` (the thing, then) is put at x + (dx, dy, 0) by the first three joints; the wrist's flex gives back
-// what the lift and the elbow take, so the gripper leans as it did, and its roll is kept. Newton, from `good`. Degrees
-// into `goal`. 0; -1 if it is farther than farthest(); -2 if no pose was found.
-pub fn aim[&d, &x, &g](good: &d [float], x: &x [float], dx: float, dy: float, goal: &!g [float]) -> [] int {
+// what the lift and the elbow take, so the gripper leans as it did, and its roll is kept. With `up` the arm is that much
+// higher, and with `side` the thing is that much farther along the jaws' opening, away from the fixed one (metres): the way
+// to a grasp. Newton, from `good`. Degrees into `goal`. 0; -1 if it is farther than farthest(); -2 if no pose was found.
+pub fn aim[&d, &x, &g](good: &d [float], x: &x [float], dx: float, dy: float, up: float, side: float, goal: &!g [float]) -> [] int {
     if sqrt(dx * dx + dy * dy) > farthest() {
         return -1;
     }
@@ -230,6 +231,8 @@ pub fn aim[&d, &x, &g](good: &d [float], x: &x [float], dx: float, dy: float, go
         }
         want[0] = want[0] + dx;
         want[1] = want[1] + dy;
+        want[2] = want[2] + up;
+        held[1] = held[1] - side;
         let lean = good[1] + good[2] + good[3];
         let h = 0.001;
         var round = 0;
@@ -297,4 +300,66 @@ fn point[&d, &h, &p, &t](angles: &d [float], held: &h [float], pose: &!p [float]
         k = k + 1;
     }
     return 0;
+}
+
+// The whole degrees to ask for so that the arm, which stands `lag` from what it was last asked, stands nearest to `goal`: of
+// the two whole degrees about each of the first four joints, the sixteen are tried, and the one that puts the gripper's own
+// point nearest to where `goal` has it is kept in `asked`. The distance that is left, in metres.
+pub fn whole[&d, &l, &a](goal: &d [float], lag: &l [float], asked: &!a [float]) -> [] float {
+    var left = -1.0;
+    region r {
+        let pose = alloc_slice[r](16, 0.0);
+        let origin = alloc_slice[r](3, 0.0);
+        let want = alloc_slice[r](3, 0.0);
+        let there = alloc_slice[r](3, 0.0);
+        let low = alloc_slice[r](5, 0.0);
+        let stand = alloc_slice[r](5, 0.0);
+        point(goal, origin, pose, want);
+        var k = 0;
+        while k < 5 {
+            let x = goal[k] - lag[k];
+            if k == 4 {
+                low[k] = below(x + 0.5);
+            } else {
+                low[k] = below(x);
+            }
+            k = k + 1;
+        }
+        var pick = 0;
+        while pick < 16 {
+            var bits = pick;
+            k = 0;
+            while k < 5 {
+                stand[k] = low[k] + float_of(bits % 2) + lag[k];
+                bits = bits / 2;
+                k = k + 1;
+            }
+            point(stand, origin, pose, there);
+            let dx = there[0] - want[0];
+            let dy = there[1] - want[1];
+            let dz = there[2] - want[2];
+            let far = sqrt(dx * dx + dy * dy + dz * dz);
+            if left < 0.0 || far < left {
+                left = far;
+                bits = pick;
+                k = 0;
+                while k < 5 {
+                    asked[k] = low[k] + float_of(bits % 2);
+                    bits = bits / 2;
+                    k = k + 1;
+                }
+            }
+            pick = pick + 1;
+        }
+    }
+    return left;
+}
+
+// The whole number at or below x.
+fn below(x: float) -> [] float {
+    let t = float_of(truncate(x));
+    if t > x {
+        return t - 1.0;
+    }
+    return t;
 }

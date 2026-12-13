@@ -151,6 +151,55 @@ def main():
         kept = kept and code == 0 and abs(a[1] + a[2] + a[3] - 103) < 0.003 and a[4] == 0 and (any(by) or list(a) == good)
     check("aim", kept and worst < 2e-5, "five moves, worst %.1f um" % (worst * 1e6))
 
+    # steer: from where the arm stands (some way from what it was asked) to above and beside the moved cap. Numpy's own search
+    # over every whole-degree pose about the answer must find none nearer, and the mark must be where its camera has it.
+    def steer(asked, stand, by, up, side, looks_=None):
+        row = looks_ or rows_of([stand], looks([stand], CAP + [by[0], by[1], 0]), [1])
+        words = place + projection + [v * 1000 for v in good] + [int(round(up * 1e6)), int(round(side * 1e6))] + list(asked)
+        return run(tool, ["steer"] + words, row)
+
+    def tip_for(by, up, side):
+        # where the gripper's own point must be for the cap to be at `held`, moved `side` along the jaws' opening
+        t = least_squares(lambda a: [*(1e3 * (forward([*a, good[4]]) @ np.append(held - [0, side, 0], 1.0))[:3] - 1e3 * (CAP + [by[0], by[1], up])),
+                                     a[1] + a[2] + a[3] - sum(good[1:4])], good[:4], xtol=1e-14, ftol=1e-14)
+        return forward([*t.x, good[4]])[:3, 3]
+
+    fine, worst = True, [0.0, 0.0, 0.0]
+    for asked, lag, by, up, side in (
+        ([-3, -47, 47, 100, 8], [-0.3, -0.2, 0.2, -0.3, 0.4], (0.012, -0.018), 0.035, 0.004),
+        ([0, -34, 41, 97, 0], [-0.4, -0.1, 2.1, 0.3, 0.35], (0.008, 0.011), 0.015, 0.004),
+        ([-6, -40, 55, 88, 0], [0.2, 1.2, -0.3, 0.1, 0.35], (0.0, 0.0), 0.0, 0.0),
+    ):
+        stand = np.round(np.array(asked) + lag, 3)
+        code, out = steer(asked, stand, by, up, side)
+        walk = [np.array([int(v) for v in l.split()[1:]]) for l in out.splitlines() if l.startswith("step")]
+        told = parse(out)
+        if code or not walk:
+            fine = False
+            break
+        longest = max(np.abs(b - a).max() for a, b in zip([np.array(asked)] + walk, walk))
+        there = walk[-1] + (stand - asked)
+        want = tip_for(by, up, side)
+        off = np.linalg.norm(forward(there)[:3, 3] - want)
+        near = min(np.linalg.norm(forward(there + np.append(d, 0))[:3, 3] - want) for d in np.ndindex(3, 3, 3, 3) for d in [np.array(d) - 1]
+                   if abs((there + np.append(d, 0))[1:4].sum() - sum(good[1:4])) < 2)
+        mark = np.abs(np.array(told["mark"]) / 1000 - see(P, there, CAP + [by[0], by[1], 0])[0]).max()
+        worst = [max(worst[0], off * 1e3), max(worst[1], abs(off * 1e6 - told["left"][0])), max(worst[2], mark)]
+        fine = fine and longest <= 4 and off < 0.0021 and off <= near + 0.0012 and abs(off * 1e6 - told["left"][0]) < 20 and mark < 0.05
+    check("steer", fine, "three stages: at most %.2f mm from the place, its own account off by %.1f um, the mark by %.3f pixels" % tuple(worst))
+    still = [np.array(good) + [0.1, -0.2, 0.1, 0.1, 0]]
+    code, out = steer(good, still[0], (0, 0), 0, 0)
+    check("steer-there", code == 0 and out.count("step") == 0 and "moved 0 0" in out, "already there: %d steps" % out.count("step"))
+    two_places = rows_of([OVER, OVER], [[300, 200], [340, 200]], [1, 1])
+    for name, asked, stand, by, rows, want in (
+        ("steer-lag", OVER, np.array(OVER) + [0, 0, 4.2, 0, 0], (0, 0), None, "refused lag"),
+        ("steer-far", OVER, OVER, (0.045, -0.03), None, "refused far"),
+        ("steer-poor", OVER, OVER, (0, 0), two_places, "refused poor 20000"),
+        ("steer-none", OVER, OVER, (0, 0), " ", "refused rows 0"),
+    ):
+        code, out = steer(asked, stand, by, 0.02, 0.0, rows)
+        check(name, code == 1 and out.strip() == want, "exit %d, %r" % (code, out.strip()[:40]))
+
     fit_rows = rows_of(q, px, roles)
 
     # poor: looks no camera explains, looks held out that the fit misses, and two looks that put the cap in two places

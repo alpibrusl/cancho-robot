@@ -1,0 +1,82 @@
+#!/bin/sh
+# The open jaws brought round a marked thing, by what the gripper's own camera sees (cancho-os docs/gripper.md, section
+# 12): look, let `eye steer` say the next stage, walk it, look again. It never closes the jaws.
+#
+#   SAY='<types its one argument at the board's console, prints what came back>' \
+#   LOOK='<runs spot on one picture of the gripper's camera, with the arguments it is given after the size>' \
+#   tools/steer.sh <taught> <the five whole degrees the arm was last asked for>
+#
+#   FIRST   spot's box and least for the first look, over the whole picture (default the blue sticker in the light)
+#   SHADE   the same for the later looks, only about where the mark should be (default the sticker in the jaws' shade)
+#   ABOUT   how far from there, in pixels (default 35)
+#   STAGES  each `<up>:<side>` in micrometres, from the place of the grasp that was good; the last is
+#           given twice, because a look from near puts right what one from farther off left
+#   YES     `yes`, and it does not ask
+#
+# <taught> has three lines: `place` and `projection` as `eye fit` prints them, and `good`, the five angles in thousandths
+# of a degree of a grasp that held with the thing at that place. The jaws must be open, and the arm out over the thing.
+#
+# It stops where it is, the torque on, at a refusal of the board's or of eye's, when the arm does not get there, and when
+# fewer than three looks of five find the mark: so it never goes down on something it has lost. Somebody is at the arm's
+# power the whole time, and looks from the side before the jaws are closed.
+set -eu
+cd "$(dirname "$0")/.."
+[ $# = 6 ] && [ -x build/eye ] || { echo "usage: SAY=... LOOK=... tools/steer.sh <taught> <five whole degrees>  (after build/eye is built)" >&2; exit 2; }
+taught=$1; shift; asked="$*"
+FIRST=${FIRST:-60 235 140 235 10 90 200}
+SHADE=${SHADE:-40 240 126 235 10 108 200}
+ABOUT=${ABOUT:-35}
+STAGES=${STAGES:-35000:4000 25000:4000 15000:4000 7000:4000 0:4000 0:0 0:0}
+line() { awk -v w="$1" '$1 == w { $1 = ""; print }' "$taught"; }
+place=$(line place); projection=$(line projection); good=$(line good)
+[ "$(echo "$place $projection $good" | wc -w | tr -d ' ')" = 20 ] || { echo "steer.sh: $taught needs place, projection and good" >&2; exit 2; }
+stop() { echo "stopped: $*. The arm holds where it is, the jaws open."; exit 1; }
+
+# The five angles in thousandths of a degree; asked again when a line of the answer was lost.
+angles() {
+  for _ in 1 2 3; do
+    q=$($SAY "arm pose" < /dev/null | tr -d '\r' | awk '/^joint [1-5]: -?[0-9]+ mdeg/ { printf "%s ", $3; n++ } END { exit n != 5 }') && { echo "$q"; return 0; }
+  done
+  return 1
+}
+# The median of five looks' centres, when three or more found the mark.
+look() {
+  for _ in 1 2 3 4 5; do $LOOK "$@" < /dev/null 2> /dev/null || true; done | awk '
+    $1 == "spot" { n++; x[n] = $3; y[n] = $4 }
+    function median(a,   i, j, t) { for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (a[j] < a[i]) { t = a[i]; a[i] = a[j]; a[j] = t } return a[int((n + 1) / 2)] }
+    END { if (n < 3) exit 1; print median(x), median(y) }'
+}
+# One step; the same line again while the board says it was cut at its 300 ms.
+step() {
+  for _ in 1 2 3 4 5 6 7; do
+    said=$($SAY "arm step $*" < /dev/null | tr -d '\r')
+    echo "$said" | grep -q '^refused' && stop "the board $(echo "$said" | grep '^refused' | head -1) at $*"
+    echo "$said" | grep -q '^stopped part' || break
+  done
+  echo "$said" | grep -q '^there\|^not there' || stop "the arm did not say it got to $*"
+}
+
+if [ "${YES:-}" != yes ]; then
+  printf "steer.sh moves the arm. Is somebody at its power, to cut it, and are the jaws open? (yes) "
+  read -r yes
+  [ "$yes" = yes ] || { echo "steer.sh: nothing moved"; exit 1; }
+fi
+# shellcheck disable=SC2086
+mark=$(look $FIRST) || stop "the mark is not seen"
+for stage in $STAGES; do
+  pose=$(angles) || stop "the arm's angles were not read"
+  # shellcheck disable=SC2086
+  plan=$(echo "1 $pose$mark" | build/eye steer $place $projection $good "${stage%:*}" "${stage#*:}" $asked) || stop "eye ${plan:-said nothing}"
+  walk=$(echo "$plan" | sed -n 's/^step //p')
+  if [ -n "$walk" ]; then
+    echo "$walk" > build/steer.walk
+    while read -r to <&3; do step "$to"; asked=$to; done 3< build/steer.walk
+  fi
+  set -- $(echo "$plan" | sed -n 's/^mark //p')
+  x=$(($1 / 1000)); y=$(($2 / 1000))
+  x0=$((x > ABOUT ? x - ABOUT : 0)); y0=$((y > ABOUT ? y - ABOUT : 0))
+  # shellcheck disable=SC2086
+  mark=$(look $SHADE $x0 $((x + ABOUT)) $y0 $((y + ABOUT))) || stop "the mark is not where it should be ($x $y) at stage $stage"
+  echo "stage $stage: at $asked, the mark at $mark, expected $1 $2, $(echo "$plan" | grep '^left')"
+done
+echo "round it: at $asked. The jaws are open: look from the side before closing them."
