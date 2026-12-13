@@ -529,15 +529,7 @@ pub fn jaw_capsules[&d, &m, &c](degrees: &d [float], open_deg: float, mount: &m 
             let z = (jaw_back() * math.cos(q) + jaw_side() * math.sin(q)) * keep - jaw_back();
             let px = 0.0 - jaw_side();
             let pz = 0.0 - jaw_back();
-            caps[at + i] = Capsule {
-                ax: mount.x + t[3] + t[0] * px + t[2] * pz,
-                ay: mount.y + t[7] + t[4] * px + t[6] * pz,
-                az: mount.z + t[11] + t[8] * px + t[10] * pz,
-                bx: mount.x + t[3] + t[0] * x + t[2] * z,
-                by: mount.y + t[7] + t[4] * x + t[6] * z,
-                bz: mount.z + t[11] + t[8] * x + t[10] * z,
-                radius: jaw_radius(),
-            };
+            caps[at + i] = Capsule { ax: mount.x + t[3] + t[0] * px + t[2] * pz, ay: mount.y + t[7] + t[4] * px + t[6] * pz, az: mount.z + t[11] + t[8] * px + t[10] * pz, bx: mount.x + t[3] + t[0] * x + t[2] * z, by: mount.y + t[7] + t[4] * x + t[6] * z, bz: mount.z + t[11] + t[8] * x + t[10] * z, radius: jaw_radius() };
             i = i + 1;
         }
     }
