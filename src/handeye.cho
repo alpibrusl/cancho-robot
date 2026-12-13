@@ -1,0 +1,300 @@
+edition 7;
+
+module handeye;
+
+import camfit;
+import kinematics;
+
+// `handeye` -- a camera on the gripper, and a still thing it looks at (cancho-os docs/gripper.md, section 12).
+//
+// `camfit` finds a still camera from a marker the gripper carries: the marker is at R o + t, R and t the gripper's pose.
+// Here the camera is carried and the marker X is still, so in the gripper's frame the marker is at R' X - R' t (R' the
+// inverse of R): the same sum with the pose's inverse, and the same fit. Its P puts a point of `gripper_frame_link`
+// at a pixel, whatever way the camera is fixed to the gripper, and its o is X, in the arm's base frame. The wrist's
+// own zero does not matter either: turned by a constant, it is one more constant turn of the camera.
+//
+// A model is camfit's 15 floats: P, then X. Pure: slices in, slices out.
+
+// The inverse of the gripper's pose at five angles (degrees), 12 floats at `g[from]`: R' row-major, then -R' t.
+fn inverse[&d, &g](angles: &d [float], g: &!g [float], from: int) -> [] int {
+    region a {
+        let pose = alloc_slice[a](16, 0.0);
+        kinematics.forward(angles, pose);
+        var i = 0;
+        while i < 3 {
+            var back = 0.0;
+            var j = 0;
+            while j < 3 {
+                g[from + i * 3 + j] = pose[j * 4 + i];
+                back = back + pose[j * 4 + i] * pose[j * 4 + 3];
+                j = j + 1;
+            }
+            g[from + 9 + i] = 0.0 - back;
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+// The five angles of row `r`, and its pose's inverse at `g[r * 12]`.
+fn pose_of_row[&r, &g](rows: &r [float], r: int, g: &!g [float]) -> [] int {
+    region a {
+        let angles = alloc_slice[a](5, 0.0);
+        var k = 0;
+        while k < 5 {
+            angles[k] = rows[r * camfit.row_size() + k];
+            k = k + 1;
+        }
+        inverse(angles, g, r * 12);
+    }
+    return 0;
+}
+
+// Fit a model on `n` rows (camfit's: five angles, then x and y) of one still thing. camfit.fit's answers.
+pub fn fit[&r, &m](rows: &r [float], n: int, model: &!m [float]) -> [] int {
+    if n < camfit.fewest() || len(rows) < n * camfit.row_size() {
+        return -1;
+    }
+    var status = 0;
+    region a {
+        let g = alloc_slice[a](n * 12, 0.0);
+        let pixels = alloc_slice[a](n * 2, 0.0);
+        var r = 0;
+        while r < n {
+            pose_of_row(rows, r, g);
+            pixels[r * 2] = rows[r * 7 + 5];
+            pixels[r * 2 + 1] = rows[r * 7 + 6];
+            r = r + 1;
+        }
+        status = camfit.fit_poses(g, pixels, n, model);
+    }
+    return status;
+}
+
+// Where P (`model`'s first twelve) puts the point `x` of the base frame, the gripper's inverse pose at `g[from]`: the
+// pixel into at[0..2], its depth into at[2]. 0, or -1 if the point is not in front of the camera.
+fn see[&m, &g, &x, &t](model: &m [float], g: &g [float], from: int, x: &x [float], at: &!t [float]) -> [] int {
+    var status = 0;
+    region a {
+        let h = alloc_slice[a](3, 0.0);
+        let p = alloc_slice[a](3, 0.0);
+        var i = 0;
+        while i < 3 {
+            p[i] = g[from + i * 3] * x[0] + g[from + i * 3 + 1] * x[1] + g[from + i * 3 + 2] * x[2] + g[from + 9 + i];
+            i = i + 1;
+        }
+        i = 0;
+        while i < 3 {
+            h[i] = model[i * 4] * p[0] + model[i * 4 + 1] * p[1] + model[i * 4 + 2] * p[2] + model[i * 4 + 3];
+            i = i + 1;
+        }
+        if h[2] <= 1.0e-12 {
+            status = -1;
+        } else {
+            at[0] = h[0] / h[2];
+            at[1] = h[1] / h[2];
+            at[2] = h[2];
+        }
+    }
+    return status;
+}
+
+// Where `model` puts its still thing, moved by `dx`, `dy` metres, in the picture taken at five angles (degrees).
+pub fn project[&m, &d, &t](model: &m [float], angles: &d [float], dx: float, dy: float, at: &!t [float]) -> [] int {
+    var status = 0;
+    region a {
+        let g = alloc_slice[a](12, 0.0);
+        let x = alloc_slice[a](3, 0.0);
+        let seen = alloc_slice[a](3, 0.0);
+        inverse(angles, g, 0);
+        x[0] = model[12] + dx;
+        x[1] = model[13] + dy;
+        x[2] = model[14];
+        status = see(model, g, 0, x, seen);
+        at[0] = seen[0];
+        at[1] = seen[1];
+    }
+    return status;
+}
+
+// How far the thing has moved over its table, its height the same: `by` (metres, x then y) for which the model's
+// pixels are nearest to the `n` rows' (Gauss and Newton, from where it was). One row fixes it. 0; -1 with no row; -2 if
+// the rows do not fix it, or it would be behind the camera.
+pub fn moved[&m, &r, &b](model: &m [float], rows: &r [float], n: int, by: &!b [float]) -> [] int {
+    if n < 1 || len(rows) < n * camfit.row_size() || len(model) < camfit.model_size() || len(by) < 2 {
+        return -1;
+    }
+    var status = 0;
+    region a {
+        let g = alloc_slice[a](n * 12, 0.0);
+        let x = alloc_slice[a](3, 0.0);
+        let seen = alloc_slice[a](3, 0.0);
+        let jtj = alloc_slice[a](4, 0.0);
+        let jtr = alloc_slice[a](2, 0.0);
+        let slope = alloc_slice[a](2, 0.0);
+        by[0] = 0.0;
+        by[1] = 0.0;
+        x[2] = model[14];
+        var r = 0;
+        while r < n {
+            pose_of_row(rows, r, g);
+            r = r + 1;
+        }
+        var round = 0;
+        while round < 30 && status == 0 {
+            var k = 0;
+            while k < 4 {
+                jtj[k] = 0.0;
+                k = k + 1;
+            }
+            jtr[0] = 0.0;
+            jtr[1] = 0.0;
+            x[0] = model[12] + by[0];
+            x[1] = model[13] + by[1];
+            r = 0;
+            while r < n && status == 0 {
+                status = see(model, g, r * 12, x, seen);
+                var axis = 0;
+                while axis < 2 && status == 0 {
+                    // the pixel's slope along x and y of the base frame: (Pa . d - pixel P3 . d) / depth, d a column of R'
+                    var j = 0;
+                    while j < 2 {
+                        var up = 0.0;
+                        var down = 0.0;
+                        var i = 0;
+                        while i < 3 {
+                            up = up + model[axis * 4 + i] * g[r * 12 + i * 3 + j];
+                            down = down + model[8 + i] * g[r * 12 + i * 3 + j];
+                            i = i + 1;
+                        }
+                        slope[j] = (up - seen[axis] * down) / seen[2];
+                        j = j + 1;
+                    }
+                    let off = rows[r * 7 + 5 + axis] - seen[axis];
+                    jtj[0] = jtj[0] + slope[0] * slope[0];
+                    jtj[1] = jtj[1] + slope[0] * slope[1];
+                    jtj[2] = jtj[2] + slope[1] * slope[0];
+                    jtj[3] = jtj[3] + slope[1] * slope[1];
+                    jtr[0] = jtr[0] + slope[0] * off;
+                    jtr[1] = jtr[1] + slope[1] * off;
+                    axis = axis + 1;
+                }
+                r = r + 1;
+            }
+            if status != 0 || camfit.solve(jtj, jtr, 2) != 0 {
+                status = -2;
+            } else {
+                by[0] = by[0] + jtr[0];
+                by[1] = by[1] + jtr[1];
+            }
+            round = round + 1;
+        }
+    }
+    return status;
+}
+
+// The farthest `aim` goes from the pose it is given: past it the gripper would lean another way than the one taught.
+pub fn farthest() -> [] float {
+    return 0.05;
+}
+
+// The pose that has the thing where pose `good` had it, once it has moved by `dx`, `dy` metres. The point of the gripper
+// that was at `x` (the thing, then) is put at x + (dx, dy, 0) by the first three joints; the wrist's flex gives back
+// what the lift and the elbow take, so the gripper leans as it did, and its roll is kept. Newton, from `good`. Degrees
+// into `goal`. 0; -1 if it is farther than farthest(); -2 if no pose was found.
+pub fn aim[&d, &x, &g](good: &d [float], x: &x [float], dx: float, dy: float, goal: &!g [float]) -> [] int {
+    if sqrt(dx * dx + dy * dy) > farthest() {
+        return -1;
+    }
+    var status = -2;
+    region a {
+        let pose = alloc_slice[a](16, 0.0);
+        let g = alloc_slice[a](12, 0.0);
+        let held = alloc_slice[a](3, 0.0);
+        let want = alloc_slice[a](3, 0.0);
+        let off = alloc_slice[a](3, 0.0);
+        let jac = alloc_slice[a](9, 0.0);
+        let there = alloc_slice[a](3, 0.0);
+        let near = alloc_slice[a](3, 0.0);
+        var k = 0;
+        while k < 5 {
+            goal[k] = good[k];
+            k = k + 1;
+        }
+        inverse(good, g, 0);
+        k = 0;
+        while k < 3 {
+            held[k] = g[k * 3] * x[0] + g[k * 3 + 1] * x[1] + g[k * 3 + 2] * x[2] + g[9 + k];
+            want[k] = x[k];
+            k = k + 1;
+        }
+        want[0] = want[0] + dx;
+        want[1] = want[1] + dy;
+        let lean = good[1] + good[2] + good[3];
+        let h = 0.001;
+        var round = 0;
+        while round < 40 && status == -2 {
+            point(goal, held, pose, there);
+            var far = 0.0;
+            k = 0;
+            while k < 3 {
+                off[k] = want[k] - there[k];
+                far = far + off[k] * off[k];
+                k = k + 1;
+            }
+            if sqrt(far) < 1.0e-7 {
+                status = 0;
+            } else {
+                var j = 0;
+                while j < 3 {
+                    let was = goal[j];
+                    goal[j] = was + h;
+                    goal[3] = lean - goal[1] - goal[2];
+                    point(goal, held, pose, near);
+                    goal[j] = was;
+                    goal[3] = lean - goal[1] - goal[2];
+                    k = 0;
+                    while k < 3 {
+                        jac[k * 3 + j] = (near[k] - there[k]) / h;
+                        k = k + 1;
+                    }
+                    j = j + 1;
+                }
+                if camfit.solve(jac, off, 3) != 0 {
+                    status = -3;
+                } else {
+                    j = 0;
+                    while j < 3 {
+                        // at most 5 degrees a round, so a poor slope does not throw the arm's shape away
+                        var step = off[j];
+                        if step > 5.0 {
+                            step = 5.0;
+                        }
+                        if step < -5.0 {
+                            step = -5.0;
+                        }
+                        goal[j] = goal[j] + step;
+                        j = j + 1;
+                    }
+                    goal[3] = lean - goal[1] - goal[2];
+                }
+            }
+            round = round + 1;
+        }
+    }
+    if status == -3 {
+        status = -2;
+    }
+    return status;
+}
+
+// Where the gripper's point `held` is at five angles, in the base frame.
+fn point[&d, &h, &p, &t](angles: &d [float], held: &h [float], pose: &!p [float], at: &!t [float]) -> [] int {
+    kinematics.forward(angles, pose);
+    var k = 0;
+    while k < 3 {
+        at[k] = pose[k * 4] * held[0] + pose[k * 4 + 1] * held[1] + pose[k * 4 + 2] * held[2] + pose[k * 4 + 3];
+        k = k + 1;
+    }
+    return 0;
+}
