@@ -240,12 +240,12 @@ jobs:
           test "$(grep -c '^ok' /tmp/poses.txt)" = 9
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/poses.ceiling tools/poses.cho src/safety.cho src/kinematics.cho src/so101.cho
 
-      - name: eye, the camera on the gripper, against numpy and scipy (cancho-os docs/gripper.md, section 12; fifteen checks) and its ceiling
+      - name: eye, the camera on the gripper, against numpy and scipy (cancho-os docs/gripper.md, section 12; eighteen checks) and its ceiling
         working-directory: robot
         run: |
           ../cancho/target/release/cancho build --std tools/eye.cho src/handeye.cho src/camfit.cho src/kinematics.cho src/so101.cho -o build/eye
           python3 tests/eye_check.py build/eye | tee /tmp/eye.txt
-          test "$(grep -c '^ok' /tmp/eye.txt)" = 15
+          test "$(grep -c '^ok' /tmp/eye.txt)" = 18
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/eye.ceiling tools/eye.cho src/handeye.cho src/camfit.cho src/kinematics.cho src/so101.cho
 
       - name: Build `reach`, the first task's baselines, and hold it to its ceiling (arguments, the console, the heap)

@@ -152,6 +152,17 @@ def main():
     check("aim", kept and worst < 2e-5, "five moves, worst %.1f um" % (worst * 1e6))
 
     fit_rows = rows_of(q, px, roles)
+
+    # poor: looks no camera explains, looks held out that the fit misses, and two looks that put the cap in two places
+    two = np.array([see(P, a, CAP + [s, 0, 0])[0] for a, s in zip(q[:2], (0.02, -0.02))])
+    for name, args, text in (
+        ("poor-fit", ["fit"], rows_of(q, looks(q, CAP, rng, 12.0), [1] * 30)),
+        ("poor-held", ["fit"], rows_of(q, px + np.outer(np.array(roles) == 2, [6, 0]), roles)),
+        ("poor-moved", ["moved"] + place + projection, rows_of(q[:2], two, [1, 1])),
+    ):
+        code, out = run(tool, args, text)
+        check(name, code == 1 and out.startswith("refused poor ") and int(out.split()[2]) > 4000, "exit %d, %r" % (code, out.strip()[:40]))
+
     for name, args, text, want in (
         ("too-few", ["fit"], rows_of(q[:7], px[:7], [1] * 7), (1, "refused rows 7")),
         ("alike", ["fit"], rows_of(q[[0] * 12], px[[0] * 12], [1] * 12), (1, "refused alike")),

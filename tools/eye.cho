@@ -28,8 +28,9 @@ import handeye;
 // moved. It prints `goal <five angles>`, the lean and the roll kept. The safety core still judges it on the board.
 //
 // Or, alone: `refused rows <n>`, `refused alike` (the rows do not fix it), `refused far` (moved more than 5 cm, which
-// is more often a poor fit than a moved thing) or `refused reach` (no pose found), exit 1; `refused shape`, exit 2. The command line, standard input and the
-// console, nothing else.
+// is more often a poor fit than a moved thing), `refused poor
+// <mean>` (the answer misses the rows it came from, or the ones held out, by more than 4 pixels) or `refused reach` (no
+// pose found), exit 1; `refused shape`, exit 2. The command line, standard input and the console, nothing else.
 
 fn most_rows() -> [] int {
     return 200;
@@ -182,12 +183,14 @@ fn list[&i, &v](io: &!i Io, name: &static [byte], v: &v [float], from: int, n: i
     return 0;
 }
 
-// The mean and the largest error of the rows whose role is `which` (0: every row), the thing moved by `dx`, `dy`.
-fn errors[&i, &m, &r, &o](io: &!i Io, name: &static [byte], model: &m [float], rows: &r [float], role: &o [int], count: int, which: int, dx: float, dy: float) -> [io_write] int {
+// How many rows have the role `which` (0: every row), and the mean and the largest of their errors in pixels, into
+// three[0..3], the thing moved by `dx`, `dy`.
+fn measure[&m, &r, &o, &t](model: &m [float], rows: &r [float], role: &o [int], count: int, which: int, dx: float, dy: float, three: &!t [float]) -> [] int {
     region a {
         let at = alloc_slice[a](2, 0.0);
         let angles = alloc_slice[a](5, 0.0);
-        let three = alloc_slice[a](3, 0.0);
+        three[1] = 0.0;
+        three[2] = 0.0;
         var n = 0;
         var i = 0;
         while i < count {
@@ -214,10 +217,26 @@ fn errors[&i, &m, &r, &o](io: &!i Io, name: &static [byte], model: &m [float], r
         if n > 0 {
             three[1] = three[1] / float_of(n);
         }
-        three[0] = float_of(n) / 1000.0;
-        list(io, name, three, 0, 3, 1000.0);
+        three[0] = float_of(n);
     }
     return 0;
+}
+
+fn errors[&i, &t](io: &!i Io, name: &static [byte], three: &!t [float]) -> [io_write] int {
+    three[0] = three[0] / 1000.0;
+    return list(io, name, three, 0, 3, 1000.0);
+}
+
+// The largest mean error an answer is given with: 4 pixels, over a millimetre at the jaws. The way down has some 8.
+fn poorest() -> [] float {
+    return 4.0;
+}
+
+fn poor[&i, &t](io: &!i Io, three: &t [float]) -> [io_write] int {
+    say(io, "refused poor ");
+    io.print_int(io, rounded(three[1] * 1000.0));
+    io.newline(io);
+    return 1;
 }
 
 fn refused[&i](io: &!i Io, status: int) -> [io_write] int {
@@ -262,10 +281,20 @@ fn fit[&i](io: &!i Io) -> [io_read, io_write] int {
             say(io, "refused alike\n");
             status = 1;
         } else {
-            list(io, "place", model, 12, 3, 1000000.0);
-            list(io, "projection", model, 0, 12, 1000000000.0);
-            errors(io, "fit", model, all, role, count, 1, 0.0, 0.0);
-            errors(io, "held", model, all, role, count, 2, 0.0, 0.0);
+            let on = alloc_slice[r](3, 0.0);
+            let held = alloc_slice[r](3, 0.0);
+            measure(model, all, role, count, 1, 0.0, 0.0, on);
+            measure(model, all, role, count, 2, 0.0, 0.0, held);
+            if on[1] > poorest() {
+                status = poor(io, on);
+            } else if held[1] > poorest() {
+                status = poor(io, held);
+            } else {
+                list(io, "place", model, 12, 3, 1000000.0);
+                list(io, "projection", model, 0, 12, 1000000000.0);
+                errors(io, "fit", on);
+                errors(io, "held", held);
+            }
         }
     }
     return status;
@@ -293,8 +322,14 @@ fn moved[&i, &g](io: &!i Io, args: &g Args) -> [io_read, io_write, args] int {
         } else if sqrt(by[0] * by[0] + by[1] * by[1]) > handeye.farthest() {
             status = refused(io, -1);
         } else {
-            list(io, "moved", by, 0, 2, 1000000.0);
-            errors(io, "seen", model, rows, role, count, 0, by[0], by[1]);
+            let seen = alloc_slice[r](3, 0.0);
+            measure(model, rows, role, count, 0, by[0], by[1], seen);
+            if seen[1] > poorest() {
+                status = poor(io, seen);
+            } else {
+                list(io, "moved", by, 0, 2, 1000000.0);
+                errors(io, "seen", seen);
+            }
         }
     }
     return status;
