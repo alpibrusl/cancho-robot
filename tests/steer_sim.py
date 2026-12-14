@@ -85,8 +85,11 @@ def look(path, words):
     if s.get("silent", [0, 0])[0] < s["looks"] <= s.get("silent", [0, 0])[1]:
         return
     at = pixel(lens(TRUE), in_gripper(truly(s["pose"]), s["cap"])) + np.random.default_rng(s["looks"]).normal(0, 0.5, 2)
+    if forward(s["pose"])[2, 3] < s.get("skew", [-1.0, 0])[0]:  # half the mark in shade: its middle is seen to one side
+        at = at + [0, s["skew"][1]]
     part = [int(w) for w in words[7:]] or [0, 639, 0, 479]
-    if s.get("steps", 0) >= s.get("lost", 10**6) or not (part[0] <= at[0] <= part[1] and part[2] <= at[1] <= part[3]):
+    shaded = forward(s["pose"])[2, 3] < s.get("low", -1.0)  # the jaws' shade: no mark once the gripper is this low
+    if shaded or s.get("steps", 0) >= s.get("lost", 10**6) or not (part[0] <= at[0] <= part[1] and part[2] <= at[1] <= part[3]):
         print("none 3")
     else:
         print("spot 500 %d %d 0 0 0 0" % (round(at[0] * 1000), round(at[1] * 1000)))
@@ -114,6 +117,7 @@ def main():
         def walk(**state):
             path = os.path.join(tmp, "state.json")
             wait = str(state.pop("WAIT", 5))
+            blind = state.pop("BLIND", None)
             json.dump(dict(dict(pose=[v + 0.2 for v in HOVER], asked=HOVER, cap=list(cap)), **state), open(path, "w"))
             me = "%s %s" % (sys.executable, os.path.abspath(__file__))
             say_ = os.path.join(tmp, "say.sh")
@@ -121,6 +125,8 @@ def main():
                 f.write('#!/bin/sh\nexec %s say %s "$1"\n' % (me, path))
             os.chmod(say_, 0o755)
             env = dict(os.environ, SAY=say_, LOOK="%s look %s" % (me, path), YES="yes", WAIT=wait)
+            if blind is not None:
+                env["BLIND"] = str(blind)
             done = subprocess.run(["sh", os.path.join(here, "..", "tools", "steer.sh"), taught] + [str(v) for v in HOVER], env=env, capture_output=True, text=True, timeout=600)
             return done.returncode, done.stdout + done.stderr, json.load(open(path))
 
@@ -155,6 +161,28 @@ def main():
         code, out, s = walk(silent=[12, 10**6], WAIT=0)
         last = out.strip().splitlines()[-1] if out.strip() else ""
         check("the camera silent for good", code == 1 and "the camera did not answer" in last and "mark is not" not in last and s["looks"] == 25, "exit %d after %d looks, %r" % (code, s["looks"], last[:60]))
+
+        # the mark lost in the jaws' shade from 11 mm up (stage 7000 and lower): the stages left go by the arm's geometry, and
+        # it says so; with BLIND=-1 that is a stop, as it is when the mark goes higher up (the check above).
+        low = forward(GOOD)[2, 3] + 0.011
+        for name, by in (("the mark shaded near the cap", (0, 0)), ("shaded, and moved", (0.012, -0.010))):
+            there = [cap[0] + by[0], cap[1] + by[1], cap[2]]
+            code, out, s = walk(cap=there, low=low)
+            off = (in_gripper(truly(s["pose"]), there) - held) * 1000
+            check(name, code == 0 and "the last 4 stages without the camera" in out and out.count("not seen, taken at") == 4 and np.abs(off).max() < 4.0, "exit %d, the cap %s mm from the good grasp's place, %r" % (code, np.round(off, 1).tolist(), out.strip().splitlines()[-1][:60]))
+        looks = open(os.path.join(here, "..", "build", "steer.looks")).read().splitlines()
+        check("the looks kept", looks[0] == "stage first" and sum(l.startswith("stage ") for l in looks) == 8 and sum(l.startswith("spot ") for l in looks) == 20 and sum(l.startswith("none ") for l in looks) == 20, "%d lines, %d stages, %d spot, %d none" % (len(looks), sum(l.startswith("stage ") for l in looks), sum(l.startswith("spot ") for l in looks), sum(l.startswith("none ") for l in looks)))
+        code, out, s = walk(low=low, BLIND=-1)
+        last = out.strip().splitlines()[-1] if out.strip() else ""
+        check("shaded, and told never to go without", code == 1 and "the mark is not where it should be" in last and "not seen, taken" not in out, "exit %d, %r" % (code, last[:70]))
+
+        # lost higher than BLIND (from 20 mm up: stage 15000), and lost low after a look 20 pixels from where it was expected: stops.
+        code, out, s = walk(low=low + 0.009)
+        last = out.strip().splitlines()[-1] if out.strip() else ""
+        check("shaded from higher up", code == 1 and "at stage 15000:4000" in last and "not seen, taken" not in out, "exit %d, %r" % (code, last[:75]))
+        code, out, s = walk(low=low, skew=[low + 0.009, 20])
+        last = out.strip().splitlines()[-1] if out.strip() else ""
+        check("shaded after a look that was off", code == 1 and "at stage 7000:4000" in last and "not seen, taken" not in out, "exit %d, %r" % (code, last[:75]))
 
         # the lift: the elbow stops 1.8 degrees short going out, so the first steps leave it low; and down again, to where it began.
         grasp = [18, -28, 51, 82, 0]
