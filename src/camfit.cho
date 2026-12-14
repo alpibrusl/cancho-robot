@@ -15,7 +15,8 @@ import kinematics;
 // seen. The points (the tips) and the pixels are first normalised (Hartley: centred, scaled to a mean distance of
 // sqrt 3 and sqrt 2). Then ten times over: P by the linear method with o held (the eigenvector of the smallest
 // eigenvalue, by Jacobi's rotations), and o by least squares with P held. Then Levenberg-Marquardt on the fifteen
-// numbers together, P kept of length 1. A model is 15 floats: P row-major (metres to pixels), then o.
+// numbers together, P kept of length 1. A model is 19 floats: P row-major (metres to pixels), then o, then the
+// pinhole's centre (metres) and f (pixels).
 //
 // Pure: slices in, slices out.
 
@@ -25,7 +26,7 @@ pub fn fewest() -> [] int {
 }
 
 pub fn model_size() -> [] int {
-    return 15;
+    return 19;
 }
 
 // Values of a row in `rows`: five angles, then x and y.
@@ -474,9 +475,349 @@ fn refine[&g, &u, &p, &o](g: &g [float], uv: &u [float], n: int, pn: &!p [float]
     return 0;
 }
 
-// Fit a model (15 floats) on `n` rows of `rows` (row_size() floats each). 0; -1 if n < fewest(); -2 if the rows do
-// not fix the model.
-pub fn fit[&r, &m](rows: &r [float], n: int, model: &!m [float]) -> [] int {
+// ---- the camera as a pinhole (cancho-os docs/camera-reach.md, D6) ----------------------------------------------
+//
+// The projection the eleven numbers give fits a small box with no camera that can be (2026-12-10: a focal length of 90
+// pixels, 16 cm from the gripper). A pinhole is K [R | t] with K = [f 0 cx; 0 f cy; 0 0 1], (cx, cy) the picture's
+// middle: seven numbers (f, R, t) and the offset's three. It starts from the eleven's projection taken apart (RQ: K
+// upper triangular, R a rotation), and Levenberg-Marquardt finds it, in pixels and metres, nothing normalised. R
+// moves by a Cayley rotation of three numbers w, folded into R after each step taken; the Jacobian is by differences.
+
+pub fn centre_x() -> [] float {
+    return 320.0;
+}
+
+pub fn centre_y() -> [] float {
+    return 240.0;
+}
+
+// The rotation (I - W)^-1 (I + W) of w into `r` (row-major), W the cross-product matrix of w.
+fn cayley[&w, &r](w: &w [float], r: &!r [float]) -> [] int {
+    let a = w[0];
+    let b = w[1];
+    let c = w[2];
+    let s = 1.0 + a * a + b * b + c * c;
+    let d = 1.0 - a * a - b * b - c * c;
+    r[0] = (d + 2.0 * a * a) / s;
+    r[1] = (2.0 * a * b - 2.0 * c) / s;
+    r[2] = (2.0 * a * c + 2.0 * b) / s;
+    r[3] = (2.0 * a * b + 2.0 * c) / s;
+    r[4] = (d + 2.0 * b * b) / s;
+    r[5] = (2.0 * b * c - 2.0 * a) / s;
+    r[6] = (2.0 * a * c - 2.0 * b) / s;
+    r[7] = (2.0 * b * c + 2.0 * a) / s;
+    r[8] = (d + 2.0 * c * c) / s;
+    return 0;
+}
+
+// a * b, 3 x 3 row-major, into `out`.
+fn times3[&a, &b, &o](a: &a [float], b: &b [float], out: &!o [float]) -> [] int {
+    var i = 0;
+    while i < 3 {
+        var j = 0;
+        while j < 3 {
+            out[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j];
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The two misses (pixels) of raw row `row` under p (f, w, c, o: c the camera's centre) and the rotation r0: into miss[0..2]. False if the
+// marker is not in front of the camera.
+fn pin_miss[&g, &u, &p, &q, &s](g: &g [float], uv: &u [float], row: int, p: &p [float], r0: &q [float], scratch: &!s [float]) -> [] bool {
+    // scratch: 0..9 the turn, 9..18 R, 18..21 X, 21..24 Y, 24..26 the misses
+    cayley(p[1..4], scratch[0..9]);
+    times3(scratch[0..9], r0, scratch[9..18]);
+    var i = 0;
+    while i < 3 {
+        scratch[18 + i] = g[row * 12 + i * 3] * p[7] + g[row * 12 + i * 3 + 1] * p[8] + g[row * 12 + i * 3 + 2] * p[9] + g[row * 12 + 9 + i];
+        i = i + 1;
+    }
+    i = 0;
+    while i < 3 {
+        scratch[21 + i] = scratch[9 + i * 3] * (scratch[18] - p[4]) + scratch[9 + i * 3 + 1] * (scratch[19] - p[5]) + scratch[9 + i * 3 + 2] * (scratch[20] - p[6]);
+        i = i + 1;
+    }
+    if scratch[23] <= 1.0e-9 {
+        return false;
+    }
+    scratch[24] = p[0] * scratch[21] / scratch[23] + centre_x() - uv[row * 2];
+    scratch[25] = p[0] * scratch[22] / scratch[23] + centre_y() - uv[row * 2 + 1];
+    return true;
+}
+
+// The sum of squared misses over the n raw rows, and when `want`, JtJ (100) then Jt r (10) into jt. -1.0 if a marker
+// is behind the camera.
+fn pin_cost[&g, &u, &p, &q, &j](g: &g [float], uv: &u [float], n: int, p: &p [float], r0: &q [float], jt: &!j [float], want: bool) -> [] float {
+    var total = 0.0;
+    var behind = false;
+    region a {
+        let s = alloc_slice[a](26, 0.0);
+        let moved = alloc_slice[a](10, 0.0);
+        let row = alloc_slice[a](20, 0.0);
+        if want {
+            var i = 0;
+            while i < 110 {
+                jt[i] = 0.0;
+                i = i + 1;
+            }
+        }
+        var r = 0;
+        while r < n && !behind {
+            if !pin_miss(g, uv, r, p, r0, s) {
+                behind = true;
+            } else {
+                let m0 = s[24];
+                let m1 = s[25];
+                total = total + m0 * m0 + m1 * m1;
+                if want {
+                    var k = 0;
+                    while k < 10 {
+                        var i = 0;
+                        while i < 10 {
+                            moved[i] = p[i];
+                            i = i + 1;
+                        }
+                        var h = 1.0e-7 * (1.0 + fabs(p[k]));
+                        moved[k] = p[k] + h;
+                        if !pin_miss(g, uv, r, moved, r0, s) {
+                            behind = true;
+                        }
+                        row[k] = (s[24] - m0) / h;
+                        row[10 + k] = (s[25] - m1) / h;
+                        k = k + 1;
+                    }
+                    var i = 0;
+                    while i < 10 {
+                        var jj = 0;
+                        while jj < 10 {
+                            jt[i * 10 + jj] = jt[i * 10 + jj] + row[i] * row[jj] + row[10 + i] * row[10 + jj];
+                            jj = jj + 1;
+                        }
+                        jt[100 + i] = jt[100 + i] + row[i] * m0 + row[10 + i] * m1;
+                        i = i + 1;
+                    }
+                }
+            }
+            r = r + 1;
+        }
+    }
+    if behind {
+        return -1.0;
+    }
+    return total;
+}
+
+// The pinhole from `model`'s projection, refined on the raw rows, written back into `model` (P, scaled so its largest
+// entry is 1, then o, the centre and f). When `held`, the centre is `height` above the base's origin and stays there
+// (docs/camera-reach.md D9). 0, or -2 if the projection is no camera at all (a marker behind it from the start).
+fn pinhole[&g, &u, &m](g: &g [float], uv: &u [float], n: int, held: bool, height: float, model: &!m [float]) -> [] int {
+    var status = 0;
+    region a {
+        let mm = alloc_slice[a](9, 0.0);
+        let p4 = alloc_slice[a](3, 0.0);
+        var i = 0;
+        while i < 3 {
+            mm[i * 3] = model[i * 4];
+            mm[i * 3 + 1] = model[i * 4 + 1];
+            mm[i * 3 + 2] = model[i * 4 + 2];
+            p4[i] = model[i * 4 + 3];
+            i = i + 1;
+        }
+        // det(M) > 0, so R is a rotation, not a reflection.
+        let det = mm[0] * (mm[4] * mm[8] - mm[5] * mm[7]) - mm[1] * (mm[3] * mm[8] - mm[5] * mm[6]) + mm[2] * (mm[3] * mm[7] - mm[4] * mm[6]);
+        if det < 0.0 {
+            i = 0;
+            while i < 9 {
+                mm[i] = 0.0 - mm[i];
+                i = i + 1;
+            }
+            i = 0;
+            while i < 3 {
+                p4[i] = 0.0 - p4[i];
+                i = i + 1;
+            }
+        }
+        // RQ by the rows, from the last: M = K R.
+        let r0 = alloc_slice[a](9, 0.0);
+        let k33 = sqrt(mm[6] * mm[6] + mm[7] * mm[7] + mm[8] * mm[8]);
+        i = 0;
+        while i < 3 {
+            r0[6 + i] = mm[6 + i] / k33;
+            i = i + 1;
+        }
+        let k23 = mm[3] * r0[6] + mm[4] * r0[7] + mm[5] * r0[8];
+        i = 0;
+        while i < 3 {
+            r0[3 + i] = mm[3 + i] - k23 * r0[6 + i];
+            i = i + 1;
+        }
+        let k22 = sqrt(r0[3] * r0[3] + r0[4] * r0[4] + r0[5] * r0[5]);
+        i = 0;
+        while i < 3 {
+            r0[3 + i] = r0[3 + i] / k22;
+            i = i + 1;
+        }
+        let k13 = mm[0] * r0[6] + mm[1] * r0[7] + mm[2] * r0[8];
+        let k12 = mm[0] * r0[3] + mm[1] * r0[4] + mm[2] * r0[5];
+        i = 0;
+        while i < 3 {
+            r0[i] = mm[i] - k12 * r0[3 + i] - k13 * r0[6 + i];
+            i = i + 1;
+        }
+        let k11 = sqrt(r0[0] * r0[0] + r0[1] * r0[1] + r0[2] * r0[2]);
+        i = 0;
+        while i < 3 {
+            r0[i] = r0[i] / k11;
+            i = i + 1;
+        }
+        // t = K^-1 p4, K upper triangular (the eleven's skew and centre kept for this one solve).
+        let p = alloc_slice[a](10, 0.0);
+        p[6] = p4[2] / k33;
+        p[5] = (p4[1] - k23 * p[6]) / k22;
+        p[4] = (p4[0] - k12 * p[5] - k13 * p[6]) / k11;
+        p[0] = (k11 + k22) / (2.0 * k33);
+        // From t to the centre: c = -R^T t; the height then as held.
+        let t0 = p[4];
+        let t1 = p[5];
+        let t2 = p[6];
+        i = 0;
+        while i < 3 {
+            p[4 + i] = 0.0 - (r0[i] * t0 + r0[3 + i] * t1 + r0[6 + i] * t2);
+            i = i + 1;
+        }
+        if held {
+            p[6] = height;
+        }
+        p[7] = model[12];
+        p[8] = model[13];
+        p[9] = model[14];
+        let jt = alloc_slice[a](110, 0.0);
+        let sys = alloc_slice[a](100, 0.0);
+        let step = alloc_slice[a](10, 0.0);
+        let tp = alloc_slice[a](10, 0.0);
+        let turn = alloc_slice[a](9, 0.0);
+        let r1 = alloc_slice[a](9, 0.0);
+        var now = pin_cost(g, uv, n, p, r0, jt, true);
+        if now < 0.0 {
+            status = -2;
+        }
+        var lambda = 0.001;
+        var round = 0;
+        while status == 0 && round < 500 && lambda < 1.0e12 && now > 0.0 {
+            i = 0;
+            while i < 100 {
+                sys[i] = jt[i];
+                i = i + 1;
+            }
+            i = 0;
+            while i < 10 {
+                sys[i * 10 + i] = jt[i * 10 + i] * (1.0 + lambda) + 1.0e-300;
+                step[i] = 0.0 - jt[100 + i];
+                i = i + 1;
+            }
+            // Held, the centre's height p[6] does not move: its row and column of the system are the identity's.
+            if held {
+                i = 0;
+                while i < 10 {
+                    sys[i * 10 + 6] = 0.0;
+                    sys[60 + i] = 0.0;
+                    i = i + 1;
+                }
+                sys[66] = 1.0;
+                step[6] = 0.0;
+            }
+            if solve(sys, step, 10) != 0 {
+                lambda = lambda * 10.0;
+            } else {
+                i = 0;
+                while i < 10 {
+                    tp[i] = p[i] + step[i];
+                    i = i + 1;
+                }
+                let next = pin_cost(g, uv, n, tp, r0, jt, false);
+                if next >= 0.0 && next < now {
+                    let gain = now - next;
+                    // Fold the turn into r0, and w back to nothing.
+                    cayley(tp[1..4], turn);
+                    times3(turn, r0, r1);
+                    i = 0;
+                    while i < 9 {
+                        r0[i] = r1[i];
+                        i = i + 1;
+                    }
+                    tp[1] = 0.0;
+                    tp[2] = 0.0;
+                    tp[3] = 0.0;
+                    i = 0;
+                    while i < 10 {
+                        p[i] = tp[i];
+                        i = i + 1;
+                    }
+                    now = pin_cost(g, uv, n, p, r0, jt, true);
+                    lambda = lambda / 10.0;
+                    if gain <= 1.0e-15 * next || now < 0.0 {
+                        round = 500;
+                    }
+                } else {
+                    lambda = lambda * 10.0;
+                }
+            }
+            round = round + 1;
+        }
+        if status == 0 {
+            // P = K [R | t], t = -R c.
+            let t = alloc_slice[a](3, 0.0);
+            i = 0;
+            while i < 3 {
+                t[i] = 0.0 - (r0[i * 3] * p[4] + r0[i * 3 + 1] * p[5] + r0[i * 3 + 2] * p[6]);
+                i = i + 1;
+            }
+            i = 0;
+            while i < 4 {
+                var col0 = t[0];
+                var col1 = t[1];
+                var col2 = t[2];
+                if i < 3 {
+                    col0 = r0[i];
+                    col1 = r0[3 + i];
+                    col2 = r0[6 + i];
+                }
+                model[i] = p[0] * col0 + centre_x() * col2;
+                model[4 + i] = p[0] * col1 + centre_y() * col2;
+                model[8 + i] = col2;
+                i = i + 1;
+            }
+            var most = 0.0;
+            i = 0;
+            while i < 12 {
+                if fabs(model[i]) > most {
+                    most = fabs(model[i]);
+                }
+                i = i + 1;
+            }
+            i = 0;
+            while i < 12 {
+                model[i] = model[i] / most;
+                i = i + 1;
+            }
+            model[12] = p[7];
+            model[13] = p[8];
+            model[14] = p[9];
+            model[15] = p[4];
+            model[16] = p[5];
+            model[17] = p[6];
+            model[18] = p[0];
+        }
+    }
+    return status;
+}
+
+// Fit a model (model_size() floats) on `n` rows of `rows` (row_size() floats each), the camera's centre `height`
+// metres above the base's origin when `held`. 0; -1 if n < fewest(); -2 if the rows do not fix the model.
+pub fn fit[&r, &m](rows: &r [float], n: int, held: bool, height: float, model: &!m [float]) -> [] int {
     if n < fewest() || len(rows) < n * row_size() || len(model) < model_size() {
         return -1;
     }
@@ -608,6 +949,30 @@ pub fn fit[&r, &m](rows: &r [float], n: int, model: &!m [float]) -> [] int {
                 model[12] = on[0] / s;
                 model[13] = on[1] / s;
                 model[14] = on[2] / s;
+                // Then the pinhole (D6), on the rows as they came: the poses again, the pixels as seen.
+                let rg = alloc_slice[a](n * 12, 0.0);
+                let ruv = alloc_slice[a](n * 2, 0.0);
+                r = 0;
+                while r < n {
+                    var k = 0;
+                    while k < 5 {
+                        angles[k] = rows[r * 7 + k];
+                        k = k + 1;
+                    }
+                    kinematics.forward(angles, pose);
+                    k = 0;
+                    while k < 3 {
+                        rg[r * 12 + k * 3] = pose[k * 4];
+                        rg[r * 12 + k * 3 + 1] = pose[k * 4 + 1];
+                        rg[r * 12 + k * 3 + 2] = pose[k * 4 + 2];
+                        rg[r * 12 + 9 + k] = pose[k * 4 + 3];
+                        k = k + 1;
+                    }
+                    ruv[r * 2] = rows[r * 7 + 5];
+                    ruv[r * 2 + 1] = rows[r * 7 + 6];
+                    r = r + 1;
+                }
+                status = pinhole(rg, ruv, n, held, height, model);
             }
         }
     }

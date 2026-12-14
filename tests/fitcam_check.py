@@ -3,13 +3,14 @@
 
 Nothing here is shared with `src/camfit.cho`: the forward kinematics is read from the URDF (tests/fixtures/urdf) by
 this file, the camera is made up (640 x 480, in front of the arm, looking at the box), the poses are drawn in round 5's
-box, and the reference fit is scipy's `least_squares` from 27 starts of the offset, in metres and pixels (fitcam
-normalises, and starts from the linear method).
+box, and the reference fit is scipy's `least_squares` of a pinhole from 27 starts of the offset, in metres and pixels
+(fitcam starts from its own linear method).
 
 Checks (one `ok`/`FAIL` line each; the exit status is the number of failures):
   exact       no noise: the held rows within 0.01 pixel of the truth, the offset within 10 micrometres
   minimum     no noise, eight rows to fit on: the held rows within 0.01 pixel
   noisy       half a pixel of noise: the held rows within 0.05 pixel of scipy's fit, the offset within 0.1 mm of scipy's
+  pinhole     that fit's projection is one focal length, its centre at (320, 240), no skew (docs/camera-reach.md D6)
   report      the counts, the means and the largest errors are what the row lines say
   too-few     seven rows to fit on: `refused rows 7`, exit 1
   alike       twenty rows of one pose: `refused alike`, exit 1
@@ -27,7 +28,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
+from scipy.linalg import rq
 from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
 
 URDF = Path(__file__).resolve().parent / "fixtures" / "urdf" / "so101_new_calib.urdf"
 BOX = [(-3, 18), (-102, -80), (75, 97), (-95, -74), (-20, 40)]
@@ -126,8 +129,8 @@ def rows_of(poses, pixels, roles):
     return "\n".join(lines) + "\n"
 
 
-def run(tool, text):
-    p = subprocess.run([tool], input=text.encode(), capture_output=True, timeout=120)
+def run(tool, text, words=()):
+    p = subprocess.run([tool, *words], input=text.encode(), capture_output=True, timeout=120)
     return p.returncode, p.stdout.decode()
 
 
@@ -139,7 +142,7 @@ def parse(out):
             continue
         if w[0] == "row":
             got["rows"].append([int(v) for v in w[1:]])
-        elif w[0] in ("offset", "projection", "fit", "held"):
+        elif w[0] in ("offset", "projection", "camera", "fit", "held"):
             got[w[0]] = [int(v) for v in w[1:]]
     return got
 
@@ -161,12 +164,16 @@ def data(seed, n, noise, held_every=5, fit_only=None):
 
 
 def scipy_fit(q, seen, roles):
-    """The reference: for each offset of a grid (5 cm about the link, 27 starts), the DLT of the markers that offset
-    puts, then least squares on the pixels over P (its length held to 1 by an extra residual) and the offset. The
-    start that ends lowest is kept. Units as fitcam's: metres and pixels, nothing normalised."""
+    """The reference: a pinhole (one focal length, its centre at (320, 240), square pixels) and the offset, by least
+    squares on the pixels. For each offset of a grid (5 cm about the link, 27 starts): the DLT of the markers that
+    offset puts, taken apart by scipy's RQ into a start for f, R and t; then least squares over f, R (a rotation
+    vector), t and the offset; and 40 more starts, cameras turned at random half a metre from the markers. The start that
+    ends lowest is kept. Answers the 3 x 4 projection and the offset."""
     fit = [i for i, r in enumerate(roles) if r == 1]
     poses = [forward(q[i]) for i in fit]
     uvs = seen[fit]
+    rs = np.array([t[:3, :3] for t in poses])
+    ts = np.array([t[:3, 3] for t in poses])
 
     def dlt(o):
         a = []
@@ -174,27 +181,56 @@ def scipy_fit(q, seen, roles):
             x = np.append(t[:3, :3] @ o + t[:3, 3], 1.0)
             a.append(np.concatenate([x, np.zeros(4), -u * x]))
             a.append(np.concatenate([np.zeros(4), x, -v * x]))
-        return np.linalg.svd(np.array(a))[2][-1]
+        return np.linalg.svd(np.array(a))[2][-1].reshape(3, 4)
 
-    rs = np.array([t[:3, :3] for t in poses])
-    ts = np.array([t[:3, 3] for t in poses])
+    def matrix(th):
+        r = Rotation.from_rotvec(th[1:4]).as_matrix()
+        k = np.array([[th[0], 0, 320.0], [0, th[0], 240.0], [0, 0, 1]])
+        return k @ np.hstack([r, th[4:7, None]])
 
     def residual(th):
-        p = th[:12].reshape(3, 4)
-        x = rs @ th[12:] + ts
+        p = matrix(th)
+        x = rs @ th[7:] + ts
         h = x @ p[:, :3].T + p[:, 3]
-        out = (h[:, :2] / h[:, 2:3] - uvs).ravel()
-        return np.append(out, 1e3 * (th[:12] @ th[:12] - 1.0))
+        return (h[:, :2] / h[:, 2:3] - uvs).ravel()
 
-    best = None
+    starts = []
     for dx in (-0.05, 0, 0.05):
         for dy in (-0.05, 0, 0.05):
             for dz in (-0.05, 0, 0.05):
                 o0 = np.array([dx, dy, dz])
-                r = least_squares(residual, np.concatenate([dlt(o0), o0]), method="lm", xtol=1e-15, ftol=1e-15, gtol=1e-15, max_nfev=20000)
-                if best is None or r.cost < best.cost:
-                    best = r
-    return best.x[:12].reshape(3, 4), best.x[12:]
+                p = dlt(o0)
+                if np.linalg.det(p[:, :3]) < 0:
+                    p = -p
+                k, r = rq(p[:, :3])
+                d = np.diag(np.sign(np.diag(k)))
+                k, r = k @ d, d @ r
+                t = np.linalg.solve(k, p[:, 3])
+                f0 = (k[0, 0] + k[1, 1]) / (2 * k[2, 2])
+                th0 = np.concatenate([[f0], Rotation.from_matrix(r).as_rotvec(), t / k[2, 2] * k[2, 2], o0])
+                th0[4:7] = np.linalg.solve(k / k[2, 2], p[:, 3] / k[2, 2])
+                starts.append(th0)
+    # and 40 cameras looking from anywhere at the markers' middle, half a metre away, f 500
+    middle = (rs @ np.zeros(3) + ts).mean(axis=0)
+    for rot in Rotation.random(40, random_state=1):
+        r = rot.as_matrix()
+        starts.append(np.concatenate([[500.0], rot.as_rotvec(), -r @ middle + [0, 0, 0.5], np.zeros(3)]))
+    best = None
+    for th0 in starts:
+        try:
+            res = least_squares(residual, th0, method="lm", xtol=1e-15, ftol=1e-15, gtol=1e-15, max_nfev=20000)
+        except ValueError:
+            continue
+        if best is None or res.cost < best.cost:
+            best = res
+    return matrix(best.x), best.x[7:]
+
+
+def taken_apart(p):
+    """K of a 3 x 4 projection (RQ, K[2][2] = 1, a positive diagonal)."""
+    k, _ = rq(p[:, :3])
+    k = k @ np.diag(np.sign(np.diag(k)))
+    return k / k[2, 2]
 
 
 def main():
@@ -235,6 +271,11 @@ def main():
     ok = code == 0 and len(diffs) == 8 and max(diffs) < 0.05 and np.abs(off - o_ref).max() < 1e-4
     check("noisy", ok, f"exit {code}, held {len(diffs)}, largest from scipy {max(diffs) if diffs else -1:.5f} px, offset from scipy {np.abs(off - o_ref).max() * 1e6:.1f} um")
 
+    # pinhole: the projection is one focal length, its centre at (320, 240), no skew (docs/camera-reach.md D6)
+    k = taken_apart(np.array(g.get("projection", [1] * 12), float).reshape(3, 4))
+    ok = code == 0 and abs(k[0, 1]) < 1e-3 and abs(k[0, 0] - k[1, 1]) < 1e-3 and abs(k[0, 2] - 320) < 1e-3 and abs(k[1, 2] - 240) < 1e-3
+    check("pinhole", ok, f"f {k[0, 0]:.4f} and {k[1, 1]:.4f}, skew {k[0, 1]:.6f}, centre {k[0, 2]:.4f} {k[1, 2]:.4f}")
+
     # report: the summary lines agree with the row lines
     rows = g["rows"]
     ok = len(rows) == 40 and [r[0] for r in rows] == list(range(40)) and [r[1] for r in rows] == roles
@@ -243,6 +284,33 @@ def main():
         s = g.get(key, [0, 0, 0])
         ok = ok and s[0] == len(e) and abs(s[1] - np.mean(e)) <= 1 and abs(s[2] - max(e)) <= 1
     check("report", ok, f"fit {g.get('fit')}, held {g.get('held')}, rows {len(rows)}")
+
+    # height: held at the made-up camera's own height, the fit finds that camera (docs/camera-reach.md D9)
+    q, truth, seen, roles, p = data(9, 30, 0)
+    k = taken_apart(p)
+    eye = -np.linalg.solve(p[:, :3], p[:, 3])
+    code, out = run(tool, rows_of(q, seen, roles), ["--height", str(int(round(eye[2] * 1e6)))])
+    g = parse(out)
+    c = np.array(g.get("camera", [0, 0, 0, 0]), float)
+    off = np.array(g.get("offset", [0, 0, 0])) / 1e6
+    ok = code == 0 and np.abs(c[:3] / 1e6 - eye).max() < 1e-3 and abs(c[3] / 1000 - k[0, 0]) < 1e-3 * k[0, 0] \
+        and np.abs(off - TRUE_OFFSET).max() < 1e-4
+    check("height", ok, f"exit {code}, centre {np.round(c[:3] / 1e3, 1).tolist()} mm against {np.round(eye * 1e3, 1).tolist()}, f {c[3] / 1000:.3f} against {k[0, 0]:.3f}")
+
+    # height-wrong: held 2 cm low, the centre is where it was told and the rest of the camera moves to explain the rows
+    code, out = run(tool, rows_of(q, seen, roles), ["--height", str(int(round((eye[2] - 0.02) * 1e6)))])
+    g = parse(out)
+    c = np.array(g.get("camera", [0, 0, 0, 0]), float)
+    e = [r[4] for r in g["rows"]]
+    free = parse(run(tool, rows_of(q, seen, roles))[1]).get("camera", [0, 0, 0, 0])
+    ok = code == 0 and abs(c[2] - round((eye[2] - 0.02) * 1e6)) <= 1 and abs(free[2] - eye[2] * 1e6) < 1000 \
+        and len(e) == 30 and np.mean(e) < 3000
+    check("height-wrong", ok, f"exit {code}, centre z {c[2]:.0f} um (free {free[2]}), mean {np.mean(e) if e else -1:.0f} thousandths")
+
+    # height-words: a held height that is not a whole number of 0 or more, or a word that is not --height
+    good = rows_of(q, seen, roles)
+    said = [run(tool, good, w) for w in (["--height", "-5"], ["--height", "52.5"], ["--height"], ["--hight", "525000"], ["525000"])]
+    check("height-words", all(c == 2 and o.strip() == "refused shape" for c, o in said), f"{[(c, o.strip()[:20]) for c, o in said]}")
 
     # too-few
     q, truth, seen, roles, _ = data(4, 12, 0, fit_only=7)
