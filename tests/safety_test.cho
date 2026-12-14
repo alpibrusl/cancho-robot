@@ -65,7 +65,7 @@ fn test_a_request_outside_the_joint_limits_is_refused_with_limit_joint() -> [] i
         request(0.0, 0.0, 0.0, 80.0, 0.0, req, goals); // wrist_flex past its measured 75.3 deg span
         let m = mount_left();
         borrow m as &mm in {
-            let rule = safety.approve(req, cur, lim, mm, other, 0, 100, goals, scale, joint);
+            let rule = safety.approve(req, cur, lim, mm, other, 0.0, 0, 100, goals, scale, joint);
             test.assert_eq(rule, safety.rule_joint());
             test.assert_eq(joint[0], 3);
         }
@@ -87,7 +87,7 @@ fn test_a_gripper_outside_the_workspace_is_refused_with_limit_workspace() -> [] 
         request(0.0, -90.0, 0.0, 0.0, 0.0, req, goals);
         let m = mount_left();
         borrow m as &mm in {
-            let rule = safety.approve(req, cur, lim, mm, other, 0, 100, goals, scale, joint);
+            let rule = safety.approve(req, cur, lim, mm, other, 0.0, 0, 100, goals, scale, joint);
             test.assert_eq(rule, safety.rule_workspace());
         }
     }
@@ -116,7 +116,7 @@ fn test_the_bound_is_checked_in_the_arms_own_frame() -> [] int {
         }
         let m = mount_left();
         borrow m as &mm in {
-            let rule = safety.approve(req, cur, lim, mm, other, 0, 100, goals, scale, joint);
+            let rule = safety.approve(req, cur, lim, mm, other, 0.0, 0, 100, goals, scale, joint);
             test.assert_eq(rule, safety.rule_ok());
         }
     }
@@ -144,7 +144,7 @@ fn test_a_jump_beyond_the_travel_is_refused_with_ik_jump() -> [] int {
         cur[4] = -100.0;
         let m = mount_left();
         borrow m as &mm in {
-            let rule = safety.approve(req, cur, lim, mm, other, 0, 100, goals, scale, joint);
+            let rule = safety.approve(req, cur, lim, mm, other, 0.0, 0, 100, goals, scale, joint);
             test.assert_eq(rule, safety.rule_ik_jump());
             test.assert_eq(joint[0], 4);
         }
@@ -171,10 +171,10 @@ fn test_the_deadman_holds_the_arm_where_it_is() -> [] int {
         let m = mount_left();
         borrow m as &mm in {
             // 299 ms since the last fresh request: still driving.
-            let rule = safety.approve(req, cur, lim, mm, other, 299, 100, goals, scale, joint);
+            let rule = safety.approve(req, cur, lim, mm, other, 0.0, 299, 100, goals, scale, joint);
             test.assert_eq(rule, safety.rule_ok());
             // 301 ms: the client went quiet, the arm holds its current pose.
-            let held = safety.approve(req, cur, lim, mm, other, 301, 100, goals, scale, joint);
+            let held = safety.approve(req, cur, lim, mm, other, 0.0, 301, 100, goals, scale, joint);
             test.assert_eq(held, safety.rule_deadman());
             test.assert(close(goals[0], 0.0, 0.0000000001));
             test.assert(close(goals[1], 0.0, 0.0000000001));
@@ -205,14 +205,14 @@ fn test_the_speed_limit_clamps_and_reports() -> [] int {
         cur[4] = 0.0;
         let m = mount_left();
         borrow m as &mm in {
-            let rule = safety.approve(req, cur, lim, mm, other, 0, 10, goals, scale, joint);
+            let rule = safety.approve(req, cur, lim, mm, other, 0.0, 0, 10, goals, scale, joint);
             test.assert_eq(rule, safety.rule_ok());
             test.assert(scale[0] < 1.0); // reported as a clamp
             test.assert(scale[0] > 0.0);
             test.assert(goals[1] < 5.0); // and the goal scaled down
             test.assert(goals[1] > 0.0);
             // The same move over a long cycle is untouched.
-            let rule2 = safety.approve(req, cur, lim, mm, other, 0, 100000, goals, scale, joint);
+            let rule2 = safety.approve(req, cur, lim, mm, other, 0.0, 0, 100000, goals, scale, joint);
             test.assert_eq(rule2, safety.rule_ok());
             test.assert(close(scale[0], 1.0, 0.0000000001));
             test.assert(close(goals[1], 5.0, 0.0000000001));
@@ -272,7 +272,7 @@ fn test_a_pose_above_the_workspace_ceiling_is_refused() -> [] int {
         request(0.0, -25.0, -60.0, 0.0, 0.0, req, goals);
         let m = mount_left();
         borrow m as &mm in {
-            let rule = safety.approve(req, cur, lim, mm, other, 0, 100, goals, scale, joint);
+            let rule = safety.approve(req, cur, lim, mm, other, 0.0, 0, 100, goals, scale, joint);
             test.assert_eq(rule, safety.rule_workspace());
         }
     }
@@ -410,6 +410,160 @@ fn test_a_wrist_driven_into_the_tower_is_refused() -> [] int {
                     test.assert_eq(safety.collision_rule(caps, other_caps, true), safety.rule_collision_tower());
                 }
             }
+        }
+    }
+    return 0;
+}
+
+// The left arm's verdict, tower and tray, for one pose read on the arm.
+fn left_verdict(a1: float, a2: float, a3: float, a4: float, a5: float) -> [] int {
+    var rule = -1;
+    region a {
+        let req = alloc_slice[a](5, 0.0);
+        req[0] = a1;
+        req[1] = a2;
+        req[2] = a3;
+        req[3] = a4;
+        req[4] = a5;
+        let caps = alloc_slice[a](6, safety.Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
+        let none = alloc_slice[a](0, safety.Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
+        let m = mount_left();
+        borrow m as &mm in {
+            if safety.arm_capsules(req, mm, caps) == 0 {
+                rule = safety.collision_rule(caps, none, true);
+            }
+        }
+    }
+    return rule;
+}
+
+fn test_the_gripper_round_the_bottle_is_clear_and_the_touches_are_not() -> [] int {
+    // Round 7 (cancho-os docs/rounds.md): poses the owner held the arm in, its torque off, read with `arm pose`
+    // five times each (2026-12-11 and 12). Clear in the room: the jaws round a bottle's cap, which stands on a
+    // speaker inside the basket, and the tip resting on the cap. The gripper's capsule was 6.5 cm round a segment
+    // ending at the tip, so it reached 6.5 cm below the tip and refused all three.
+    test.assert_eq(left_verdict(5.5, -31.6, 60.0, 80.3, 8.4), safety.rule_ok());
+    test.assert_eq(left_verdict(11.0, -31.8, 52.5, 89.6, 8.4), safety.rule_ok());
+    test.assert_eq(left_verdict(14.8, -12.9, 37.7, 89.1, 8.4), safety.rule_ok());
+    // The tip touching the basket's rim, and the speaker's top: contacts, which the model must still refuse.
+    test.assert_eq(left_verdict(8.2, 7.1, 24.8, 68.8, 8.7), safety.rule_collision_tray());
+    test.assert_eq(left_verdict(41.2, 7.0, 33.1, 69.2, 8.4), safety.rule_collision_tray());
+    return 0;
+}
+
+// The left arm's verdict with its jaw open, tower and tray.
+fn jaw_verdict(a1: float, a2: float, a3: float, a4: float, a5: float, open_deg: float) -> [] int {
+    var rule = -1;
+    region a {
+        let req = alloc_slice[a](5, 0.0);
+        req[0] = a1;
+        req[1] = a2;
+        req[2] = a3;
+        req[3] = a4;
+        req[4] = a5;
+        let none = alloc_slice[a](0, safety.Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
+        let m = mount_left();
+        borrow m as &mm in {
+            rule = safety.pose_rule(req, open_deg, mm, none);
+        }
+    }
+    return rule;
+}
+
+fn test_the_open_jaw_is_judged() -> [] int {
+    // The poses of the test above (2026-12-11 and 12). Round the cap, 19 mm up, the jaw opens sideways, towards the
+    // tower: clear. With the wrist turned a quarter (98.4) it opens forward, the way the gripper leans, and its tip is 1
+    // to 7 mm over the tray's plane: refused, though shut it is clear.
+    test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 8.4, 0.0), safety.rule_ok());
+    test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 8.4, 30.0), safety.rule_ok());
+    test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 98.4, 0.0), safety.rule_ok());
+    test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 98.4, 4.9), safety.rule_ok());
+    test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 98.4, 30.0), safety.rule_collision_tray());
+    test.assert_eq(jaw_verdict(5.5, -31.6, 60.0, 80.3, 98.4, 62.7), safety.rule_collision_tray());
+    test.assert_eq(jaw_verdict(11.0, -31.8, 52.5, 89.6, 8.4, 0.0), safety.rule_ok());
+    return 0;
+}
+
+fn test_the_jaw_is_where_the_tape_had_it() -> [] int {
+    // 62.7 degrees from shut, the tip is 8.2 cm from where it meets the fixed jaw (the owner's tape: some 8 cm)
+    region a {
+        let q = alloc_slice[a](5, 0.0);
+        let t = alloc_slice[a](16, 0.0);
+        // the frame the jaw is drawn in: the wrist at the robot's zero, which is the URDF's -90
+        q[4] = -90.0;
+        test.assert_eq(kinematics.forward(q, t), 0);
+        q[4] = 0.0;
+        test.assert_eq(safety.jaw_count(4.9), 0);
+        test.assert_eq(safety.jaw_count(62.7), 7);
+        test.assert_eq(safety.jaw_count(500.0), 14);
+        let caps = alloc_slice[a](7, safety.Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
+        let m = safety.Mount { x: 0.0, y: 0.0, z: 0.0, yaw_deg: 0.0 };
+        borrow m as &mm in {
+            test.assert_eq(safety.jaw_capsules(q, 62.7, mm, caps, 0), 0);
+            test.assert_eq(safety.jaw_capsules(q, 62.7, mm, caps, 1), -1);
+        }
+        let c = caps[0];
+        // the tip is one radius past the segment's end
+        let long = 0.0798354;
+        let grow = long / (long - safety.jaw_radius());
+        let dx = c.ax + (c.bx - c.ax) * grow - t[3];
+        let dy = c.ay + (c.by - c.ay) * grow - t[7];
+        let dz = c.az + (c.bz - c.az) * grow - t[11];
+        let gap = sqrt(dx * dx + dy * dy + dz * dz);
+        test.assert(gap > 0.0820 && gap < 0.0840);
+    }
+    return 0;
+}
+
+fn test_the_jaw_opens_towards_the_tower_at_rest() -> [] int {
+    // The owner's photograph from above, the arm at rest (2026-12-12): the left arm's moving jaw is on the tower's side
+    // of the fixed one, at lower y, and no more than a few degrees off that line.
+    region a {
+        let q = alloc_slice[a](5, 0.0);
+        q[0] = 4.4;
+        q[1] = -100.9;
+        q[2] = 96.5;
+        q[3] = -94.9;
+        q[4] = 8.4;
+        let caps = alloc_slice[a](7, safety.Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
+        let m = mount_left();
+        borrow m as &mm in {
+            test.assert_eq(safety.jaw_capsules(q, 62.7, mm, caps, 0), 0);
+        }
+        // the widest one's tip from the one nearest shut
+        let dx = caps[0].bx - caps[6].bx;
+        let dy = caps[0].by - caps[6].by;
+        test.assert(dy < -0.05);
+        test.assert(math.fabs(dx) < 0.25 * math.fabs(dy));
+    }
+    return 0;
+}
+
+fn test_approve_refuses_a_step_the_open_jaw_would_hit_in() -> [] int {
+    region a {
+        let req = alloc_slice[a](5, 0.0);
+        let cur = alloc_slice[a](5, 0.0);
+        let lim = alloc_slice[a](10, 0.0);
+        let goals = alloc_slice[a](5, 0.0);
+        let scale = alloc_slice[a](1, 0.0);
+        let joint = alloc_slice[a](1, 0);
+        let other = alloc_slice[a](0, 0.0);
+        limits(lim);
+        lim[7] = 101.5; // the wrist's span on this robot (896..3206 ticks), over the rounded one above
+        req[0] = 5.5;
+        req[1] = -31.6;
+        req[2] = 60.0;
+        req[3] = 80.3;
+        req[4] = 98.4;
+        var i = 0;
+        while i < 5 {
+            cur[i] = req[i];
+            i = i + 1;
+        }
+        let m = mount_left();
+        borrow m as &mm in {
+            test.assert_eq(safety.approve(req, cur, lim, mm, other, 0.0, 0, 100, goals, scale, joint), safety.rule_ok());
+            test.assert_eq(safety.approve(req, cur, lim, mm, other, 30.0, 0, 100, goals, scale, joint), safety.rule_collision_tray());
         }
     }
     return 0;
