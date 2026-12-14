@@ -10,7 +10,9 @@
 # It reads where the board says the gripper is, and that place raised by <up> is the goal. `eye shift` says the steps; they
 # are walked; the place is read again, and what is still missing (a joint that lags under the load) is asked for again,
 # four times at most. It ends within 1.5 mm, or says how far off it stayed. `down` walks the same steps backwards, to the
-# pose the lift began at: the thing is set down where it was taken, not at a height.
+# pose the lift began at: the thing is set down where it was taken, not at a height. Then it reads the place again and
+# says how far the gripper is from where the lift began; over 1.5 mm it ends 1 and says so, and asks for nothing more:
+# pushing a held thing down by a number is not its to do (2026-12-14: the walk back ended 1.1 mm high).
 #
 # It stops where it is, the torque on, at a refusal of the board's or of eye's. It never opens or closes the jaws.
 # Somebody is at the arm's power the whole time.
@@ -46,7 +48,12 @@ if [ "${1:-}" = down ] && [ $# = 1 ]; then
   awk '{ l[NR] = $0 } END { for (i = NR - 1; i >= 1; i--) print l[i] }' "$WALK" > "$WALK.down"
   while read -r to <&3; do step "$to"; asked=$to; done 3< "$WALK.down"
   : > "$WALK"
-  echo "down: at $asked, where the lift began"
+  from=$(cat "$WALK.from" 2> /dev/null) && p=$(pose) || stop "at $asked, where the lift began, but the gripper's place was not read"
+  # shellcheck disable=SC2086
+  set -- $from $p
+  off=$(awk -v a="$(($9 - $1))" -v b="$((${10} - $2))" -v c="$((${11} - $3))" 'BEGIN { printf "%d", sqrt(a * a + b * b + c * c) }')
+  echo "down: at $asked, where the lift began, the gripper $off um from where it was then, $((${11} - $3)) um up"
+  [ "$off" -le 1500 ] || stop "the gripper is not back where the lift began"
   exit 0
 fi
 [ $# = 6 ] && [ -x build/eye ] || { echo "usage: SAY=... tools/lift.sh <up um> <five whole degrees> | tools/lift.sh down  (after build/eye is built)" >&2; exit 2; }
@@ -56,6 +63,7 @@ p=$(pose) || stop "the arm's place was not read"
 set -- $p
 x0=$6; y0=$7; z0=$(($8 + up))
 echo "$asked" > "$WALK"
+echo "$x0 $y0 $8" > "$WALK.from"
 for round in 1 2 3 4; do
   set -- $p
   dx=$((x0 - $6)); dy=$((y0 - $7)); dz=$((z0 - $8))

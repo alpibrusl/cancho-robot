@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools/steer.sh on an arm and a camera that are not the ones its arithmetic believes in.
+"""tools/steer.sh, lift.sh and walk.sh on an arm and a camera that are not the ones their arithmetic believes in.
 
     python3 tests/steer_sim.py                       the checks, build/eye built before
     python3 tests/steer_sim.py say|look <state> ...  what the script runs in place of the board and the camera
@@ -71,8 +71,9 @@ def say(path, text):
             print("refused: ik.jump")
         else:
             out = to[2] < s["asked"][2]
+            back = s.get("back", 0.0) if to[2] > s["asked"][2] else 0.0  # the elbow short coming back too, when asked
             s["asked"] = to
-            s["pose"] = [to[0] - 0.3, to[1] + 0.5, to[2] + (1.8 if out else 0.1), to[3] - 0.2, to[4] + 0.35]
+            s["pose"] = [to[0] - 0.3, to[1] + 0.5, to[2] + (1.8 if out else 0.1) - back, to[3] - 0.2, to[4] + 0.35]
             print("there" if not out else "not there: joint 3 is 1800 mdeg short")
     json.dump(s, open(path, "w"))
 
@@ -163,9 +164,43 @@ def main():
         rose = (forward(s["pose"])[:3, 3] - z0) * 1000
         check("a lift", code == 0 and out.startswith("lifted:") and abs(rose[2] - 14) < 1.5 and np.abs(rose[:2]).max() < 1.5, "exit %d, %d steps, the gripper moved %s mm" % (code, s.get("steps", 0), np.round(rose, 1).tolist()))
         code, out, s2 = lift(["down"])
+        down_said = out
         check("down again", code == 0 and s2["asked"] == grasp and s2["steps"] == 2 * s["steps"], "exit %d, at %s after %d steps" % (code, s2["asked"], s2["steps"]))
         code, out, s = lift([14000] + grasp, refuse=2, **begin)
         check("a lift refused", code == 1 and "refused: collision.tower" in out and s["steps"] == 2, "exit %d after %d steps, %r" % (code, s["steps"], out.splitlines()[-1][:60]))
+        # down says how far from the start it ended: within 1.5 mm above, and 1 when the elbow comes back 1.5 degrees short.
+        check("down says where", "um from where it was then" in down_said and int(down_said.split("the gripper ")[1].split()[0]) < 1500, repr(down_said[-70:]))
+        code, out, s = lift([14000] + grasp, **begin)
+        json.dump(dict(s, back=1.5), open(os.path.join(tmp, "state.json"), "w"))
+        code, out, s2 = lift(["down"])
+        ended = np.linalg.norm(forward(s2["pose"])[:3, 3] - z0) * 1000
+        check("down ends off", code == 1 and s2["asked"] == grasp and "not back where the lift began" in out and ended > 1.5, "exit %d, truly %.1f mm off, %r" % (code, ended, out.splitlines()[-1][:70]))
+
+        # walk.sh: a kept walk from its first pose, and back; from another pose, or with a jump in the file, nothing is asked.
+        REST = [4, -101, 96, -95, 8]
+        kept = os.path.join(here, "..", "taught", "hover.walk")
+        count = len(open(kept).read().split("\n")) - 2
+
+        def go(words, **state):
+            path = os.path.join(tmp, "state.json")
+            json.dump(state, open(path, "w"))
+            done = subprocess.run(["sh", os.path.join(here, "..", "tools", "walk.sh")] + words, env=dict(os.environ, SAY=os.path.join(tmp, "say.sh"), YES="yes"), capture_output=True, text=True, timeout=300)
+            return done.returncode, (done.stdout + done.stderr).strip(), json.load(open(path))
+
+        code, out, s = go([kept], pose=[3.6, -100.8, 95.9, -94.9, 7.6], asked=REST)
+        check("a walk", code == 0 and out.startswith("walked: %d steps" % count) and s["asked"] == HOVER and s["steps"] == count, "exit %d, %r" % (code, out[-40:]))
+        code, out, s = go(["back", kept], pose=s["pose"], asked=HOVER)
+        check("a walk back", code == 0 and s["asked"] == REST and s["steps"] == count, "exit %d, %r" % (code, out[-40:]))
+        code, out, s = go(["back", kept], pose=[-23.2, -28.6, 52.1, 81.8, 0.3], asked=[-23, -29, 52, 82, 0])
+        check("a walk from elsewhere", code == 1 and "nothing moved" in out and s.get("steps", 0) == 0, "exit %d, %d steps, %r" % (code, s.get("steps", 0), out[-60:]))
+        code, out, s = go([kept], pose=[3.6, -100.8, 95.9, -94.9, 7.6], asked=REST, cut=1, said=1)
+        check("a walk, half the answers cut", code == 0 and s["asked"] == HOVER, "exit %d, %r" % (code, out[-40:]))
+        code, out, s = go([kept], pose=[3.6, -100.8, 95.9, -94.9, 7.6], asked=REST, refuse=30)
+        check("a walk refused", code == 1 and "refused: collision.tower" in out and s["steps"] == 30, "exit %d after %d steps" % (code, s["steps"]))
+        jump = os.path.join(tmp, "jump.walk")
+        open(jump, "w").write("4 -101 96 -95 8\n0 -101 96 -95 8\n-3 -101 96 -90 8\n")
+        code, out, s = go([jump], pose=[3.6, -100.8, 95.9, -94.9, 7.6], asked=REST)
+        check("a walk with a jump in it", code == 2 and "5 degrees" in out and s.get("steps", 0) == 0, "exit %d, %r" % (code, out[-70:]))
     sys.exit(failures)
 
 
