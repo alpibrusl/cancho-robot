@@ -5,11 +5,12 @@ import spot;
 
 // `spot` -- where a colour is in one picture from a camera (cancho-os docs/camera-reach.md, C1).
 //
-//     spot <width> <height> <ylo> <yhi> <ulo> <uhi> <vlo> <vhi> <least>  < picture
+//     spot <width> <height> <ylo> <yhi> <ulo> <uhi> <vlo> <vhi> <least> [<xlo> <xhi> <top> <bottom>]  < picture
 //
 // The picture is YUYV 4:2:2 on standard input, exactly width x height x 2 bytes: each four bytes Y0 U Y1 V are two
 // pixels side by side, which share U and V. A pixel is counted when its Y, U and V are each inside their bounds
-// (bounds included). One line:
+// (bounds included), and, when four more numbers are given, when it is in that part of the picture (bounds included): a
+// mark in shade needs a wide box of colours, and a wide box finds other things elsewhere. One line:
 //
 //     spot <count> <x> <y> <xmin> <xmax> <ymin> <ymax>      x and y the centre in thousandths of a pixel
 //     none <count>                                          fewer than <least> pixels were counted
@@ -40,8 +41,8 @@ fn number[&s](s: &s [byte]) -> [] int {
 }
 
 fn run[&i, &g](io: &!i Io, args: &g Args) -> [io_read, io_write, args] int {
-    if arg_count(args) != 10 {
-        say(io, "usage: spot <width> <height> <ylo> <yhi> <ulo> <uhi> <vlo> <vhi> <least>  < picture\n");
+    if arg_count(args) != 10 && arg_count(args) != 14 {
+        say(io, "usage: spot <width> <height> <ylo> <yhi> <ulo> <uhi> <vlo> <vhi> <least> [<xlo> <xhi> <top> <bottom>]  < picture\n");
         return 2;
     }
     let width = number(arg(args, 1));
@@ -61,6 +62,20 @@ fn run[&i, &g](io: &!i Io, args: &g Args) -> [io_read, io_write, args] int {
                 return 2;
             }
             k = k + 1;
+        }
+        let part = alloc_slice[r](4, 0);
+        part[1] = width - 1;
+        part[3] = height - 1;
+        if arg_count(args) == 14 {
+            k = 0;
+            while k < 4 {
+                part[k] = number(arg(args, 10 + k));
+                k = k + 1;
+            }
+            if part[0] < 0 || part[0] > part[1] || part[2] < 0 || part[2] > part[3] {
+                say(io, "spot: the part of the picture is <xlo> <xhi> <top> <bottom>, each low one no more than its high one\n");
+                return 2;
+            }
         }
         let tally = alloc_slice[r](spot.tally_size(), 0);
         spot.start(tally);
@@ -85,10 +100,11 @@ fn run[&i, &g](io: &!i Io, args: &g Args) -> [io_read, io_write, args] int {
                 c = -1;
             } else {
                 got = got + 4;
-                if spot.in_box(y0, u, v, box) {
+                let row = y >= part[2] && y <= part[3];
+                if row && x >= part[0] && x <= part[1] && spot.in_box(y0, u, v, box) {
                     spot.add(tally, x, y);
                 }
-                if spot.in_box(y1, u, v, box) {
+                if row && x + 1 >= part[0] && x + 1 <= part[1] && spot.in_box(y1, u, v, box) {
                     spot.add(tally, x + 1, y);
                 }
                 x = x + 2;

@@ -1,0 +1,5 @@
+# tools/eye.cho with src/handeye.cho, src/camfit.cho, src/kinematics.cho, src/so101.cho: the command line, standard input
+# (the rows) and output, nothing else.
+args
+io_read
+io_write

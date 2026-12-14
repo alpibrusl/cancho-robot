@@ -1,0 +1,566 @@
+edition 7;
+
+import std.io;
+import camfit;
+import handeye;
+
+// `eye` -- the camera on the gripper: where it is, where the thing it looks at has gone, and the pose that has it
+// between the jaws again (cancho-os docs/gripper.md, section 12; the arithmetic is `src/handeye.cho`).
+//
+//     eye fit  < rows
+//     eye moved <x y z> <12 numbers>  < rows
+//     eye aim <five angles> <x y z> <dx dy>
+//     eye steer <x y z> <12 numbers> <five angles> <up> <side> <five asked>  < rows
+//     eye shift <five angles> <five asked> <dx dy up>
+//
+// A row is fitcam's eight whole numbers: 1 or 2 (2: held out of the fit), the five joint angles in thousandths of a degree as
+// `arm pose` prints them, and the thing's x and y in thousandths of a pixel as spot prints them. At most 200 rows.
+//
+// `fit`: the thing stands still and the gripper looks at it from eight poses or more. It prints
+//
+//     place <x> <y> <z>           the thing in the arm's base frame, micrometres
+//     projection <12 numbers>     gripper_frame_link's metres to pixels, row-major, the largest 10^9
+//     fit <n> <mean> <most>       the rows fitted on: the error in thousandths of a pixel
+//     held <n> <mean> <most>      the rows held out
+//
+// `moved`: the same camera (the two lines above) and looks at the thing after it moved over its table, its height the
+// same. Every row is used. It prints `moved <dx> <dy>` in micrometres, then `seen <n> <mean> <most>`, the error.
+//
+// `aim`: five angles in thousandths of a degree at which the gripper was right, where the thing was, and how far it has
+// moved. It prints `goal <five angles>`, the lean and the roll kept. The safety core still judges it on the board.
+//
+// `steer`: one stage of the way to a grasp. The thing's place and the camera as `fit` prints them, the angles of a grasp that
+// was good with the thing there, how far above it and beside it to stop (micrometres), the five whole degrees the arm was
+// last asked for, and the looks from where it stands. It prints `moved`; `step <five whole degrees>`, as many as it takes
+// with no joint going more than 4 degrees in one; `mark <x> <y>`, where the mark will then be in the picture, thousandths
+// of a pixel; and `left <um>`, what whole degrees cannot give. How far the arm stands from what it was asked is taken to stay.
+//
+// `shift`: the gripper carried as it is, a lift for one. The five angles the arm stands at (thousandths of a degree), the five
+// whole degrees it was last asked for, and how far its own point is to go along x, y and up (micrometres, 5 cm at most
+// each). It prints `step` lines as `steer` does, and `left <um>`. The gripper leans as it did and keeps its roll.
+//
+// Or, alone: `refused rows <n>`, `refused alike` (the rows do not fix it), `refused far` (moved more than 5 cm, which
+// is more often a poor fit than a moved thing), `refused poor
+// <mean>` (the answer misses the rows it came from, or the ones held out, by more than 4 pixels), `refused lag` (the arm
+// stands more than 4 degrees from what it was asked) or `refused reach` (no pose found), exit 1; `refused shape`, exit 2. The command line, standard input and the console, nothing else.
+
+fn most_rows() -> [] int {
+    return 200;
+}
+
+fn say[&i, &t](io: &!i Io, text: &t [byte]) -> [io_write] int {
+    return io.write_all(io, text);
+}
+
+fn rounded(x: float) -> [] int {
+    if x < 0.0 {
+        return 0 - truncate(0.5 - x);
+    }
+    return truncate(x + 0.5);
+}
+
+// The next whole number of the input into `value[0]`. 1, 0 at the end of the input, -1 at a token that is not one.
+fn next[&i, &v](io: &!i Io, value: &!v [int]) -> [io_read] int {
+    var c = getchar(io);
+    while c == ' ' || c == '\n' || c == '\r' || c == '\t' {
+        c = getchar(io);
+    }
+    if c < 0 {
+        return 0;
+    }
+    var negative = false;
+    if c == '-' {
+        negative = true;
+        c = getchar(io);
+    }
+    var digits = 0;
+    var v = 0;
+    while c >= '0' && c <= '9' {
+        if v < 1000000000 {
+            v = v * 10 + (c - '0');
+        }
+        digits = digits + 1;
+        c = getchar(io);
+    }
+    if digits == 0 || digits > 9 || !(c < 0 || c == ' ' || c == '\n' || c == '\r' || c == '\t') {
+        return -1;
+    }
+    if negative {
+        v = 0 - v;
+    }
+    value[0] = v;
+    return 1;
+}
+
+fn same[&a, &b](a: &a [byte], b: &b [byte]) -> [] bool {
+    if len(a) != len(b) {
+        return false;
+    }
+    var i = 0;
+    while i < len(a) {
+        if int_of(a[i]) != int_of(b[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// A whole number of the command line into `value[0]`; false when it is not one, or has more than ten digits.
+fn whole[&s, &v](s: &s [byte], value: &!v [int]) -> [] bool {
+    var v = 0;
+    var i = 0;
+    var negative = false;
+    if len(s) > 0 && int_of(s[0]) == '-' {
+        negative = true;
+        i = 1;
+    }
+    if i >= len(s) || len(s) - i > 10 {
+        return false;
+    }
+    while i < len(s) {
+        let d = int_of(s[i]) - '0';
+        if d < 0 || d > 9 {
+            return false;
+        }
+        v = v * 10 + d;
+        i = i + 1;
+    }
+    if negative {
+        v = 0 - v;
+    }
+    value[0] = v;
+    return true;
+}
+
+// `n` whole numbers of the command line from argument `from`, each divided by `by`, into `out[at..]`.
+fn numbers[&g, &o](args: &g Args, from: int, n: int, by: float, out: &!o [float], at: int) -> [args] bool {
+    var good = true;
+    region a {
+        let value = alloc_slice[a](1, 0);
+        var k = 0;
+        while k < n && good {
+            good = whole(arg(args, from + k), value);
+            out[at + k] = float_of(value[0]) / by;
+            k = k + 1;
+        }
+    }
+    return good;
+}
+
+// The rows of the input into `rows` (seven floats each) and `role`. How many, or -1 if the input is not rows.
+fn read_rows[&i, &r, &o](io: &!i Io, rows: &!r [float], role: &!o [int]) -> [io_read] int {
+    var count = 0;
+    region a {
+        let value = alloc_slice[a](1, 0);
+        var reading = true;
+        while reading {
+            let got = next(io, value);
+            if got == 0 {
+                reading = false;
+            } else if got < 0 || count >= most_rows() || value[0] != 1 && value[0] != 2 {
+                count = -1;
+                reading = false;
+            } else {
+                role[count] = value[0];
+                var k = 0;
+                while k < 7 && reading {
+                    if next(io, value) != 1 {
+                        reading = false;
+                    } else {
+                        rows[count * 7 + k] = float_of(value[0]) / 1000.0;
+                    }
+                    k = k + 1;
+                }
+                if reading {
+                    count = count + 1;
+                } else {
+                    count = -1;
+                }
+            }
+        }
+    }
+    return count;
+}
+
+fn list[&i, &v](io: &!i Io, name: &static [byte], v: &v [float], from: int, n: int, by: float) -> [io_write] int {
+    say(io, name);
+    var k = 0;
+    while k < n {
+        say(io, " ");
+        io.print_int(io, rounded(v[from + k] * by));
+        k = k + 1;
+    }
+    io.newline(io);
+    return 0;
+}
+
+// How many rows have the role `which` (0: every row), and the mean and the largest of their errors in pixels, into
+// three[0..3], the thing moved by `dx`, `dy`.
+fn measure[&m, &r, &o, &t](model: &m [float], rows: &r [float], role: &o [int], count: int, which: int, dx: float, dy: float, three: &!t [float]) -> [] int {
+    region a {
+        let at = alloc_slice[a](2, 0.0);
+        let angles = alloc_slice[a](5, 0.0);
+        three[1] = 0.0;
+        three[2] = 0.0;
+        var n = 0;
+        var i = 0;
+        while i < count {
+            if which == 0 || role[i] == which {
+                var k = 0;
+                while k < 5 {
+                    angles[k] = rows[i * 7 + k];
+                    k = k + 1;
+                }
+                var off = 1000000.0;
+                if handeye.project(model, angles, dx, dy, at) == 0 {
+                    let x = at[0] - rows[i * 7 + 5];
+                    let y = at[1] - rows[i * 7 + 6];
+                    off = sqrt(x * x + y * y);
+                }
+                three[1] = three[1] + off;
+                if off > three[2] {
+                    three[2] = off;
+                }
+                n = n + 1;
+            }
+            i = i + 1;
+        }
+        if n > 0 {
+            three[1] = three[1] / float_of(n);
+        }
+        three[0] = float_of(n);
+    }
+    return 0;
+}
+
+fn errors[&i, &t](io: &!i Io, name: &static [byte], three: &!t [float]) -> [io_write] int {
+    three[0] = three[0] / 1000.0;
+    return list(io, name, three, 0, 3, 1000.0);
+}
+
+// The largest mean error an answer is given with: 4 pixels, over a millimetre at the jaws. The way down has some 8.
+fn poorest() -> [] float {
+    return 4.0;
+}
+
+fn poor[&i, &t](io: &!i Io, three: &t [float]) -> [io_write] int {
+    say(io, "refused poor ");
+    io.print_int(io, rounded(three[1] * 1000.0));
+    io.newline(io);
+    return 1;
+}
+
+fn refused[&i](io: &!i Io, status: int) -> [io_write] int {
+    if status == -1 {
+        say(io, "refused far\n");
+    } else {
+        say(io, "refused reach\n");
+    }
+    return 1;
+}
+
+fn fit[&i](io: &!i Io) -> [io_read, io_write] int {
+    var status = 0;
+    region r {
+        let all = alloc_slice[r](most_rows() * 7, 0.0);
+        let rows = alloc_slice[r](most_rows() * 7, 0.0);
+        let role = alloc_slice[r](most_rows(), 0);
+        let model = alloc_slice[r](camfit.model_size(), 0.0);
+        let count = read_rows(io, all, role);
+        var fitted = 0;
+        var i = 0;
+        while i < count {
+            if role[i] == 1 {
+                var k = 0;
+                while k < 7 {
+                    rows[fitted * 7 + k] = all[i * 7 + k];
+                    k = k + 1;
+                }
+                fitted = fitted + 1;
+            }
+            i = i + 1;
+        }
+        if count < 0 {
+            say(io, "refused shape\n");
+            status = 2;
+        } else if fitted < camfit.fewest() {
+            say(io, "refused rows ");
+            io.print_int(io, fitted);
+            io.newline(io);
+            status = 1;
+        } else if handeye.fit(rows, fitted, model) != 0 {
+            say(io, "refused alike\n");
+            status = 1;
+        } else {
+            let on = alloc_slice[r](3, 0.0);
+            let held = alloc_slice[r](3, 0.0);
+            measure(model, all, role, count, 1, 0.0, 0.0, on);
+            measure(model, all, role, count, 2, 0.0, 0.0, held);
+            if on[1] > poorest() {
+                status = poor(io, on);
+            } else if held[1] > poorest() {
+                status = poor(io, held);
+            } else {
+                list(io, "place", model, 12, 3, 1000000.0);
+                list(io, "projection", model, 0, 12, 1000000000.0);
+                errors(io, "fit", on);
+                errors(io, "held", held);
+            }
+        }
+    }
+    return status;
+}
+
+fn moved[&i, &g](io: &!i Io, args: &g Args) -> [io_read, io_write, args] int {
+    var status = 0;
+    region r {
+        let rows = alloc_slice[r](most_rows() * 7, 0.0);
+        let role = alloc_slice[r](most_rows(), 0);
+        let model = alloc_slice[r](camfit.model_size(), 0.0);
+        let by = alloc_slice[r](2, 0.0);
+        var good = numbers(args, 2, 3, 1000000.0, model, 12);
+        good = numbers(args, 5, 12, 1000000000.0, model, 0) && good;
+        let count = read_rows(io, rows, role);
+        if !good || count < 0 {
+            say(io, "refused shape\n");
+            status = 2;
+        } else if count == 0 {
+            say(io, "refused rows 0\n");
+            status = 1;
+        } else if handeye.moved(model, rows, count, by) != 0 {
+            say(io, "refused alike\n");
+            status = 1;
+        } else if sqrt(by[0] * by[0] + by[1] * by[1]) > handeye.farthest() {
+            status = refused(io, -1);
+        } else {
+            let seen = alloc_slice[r](3, 0.0);
+            measure(model, rows, role, count, 0, by[0], by[1], seen);
+            if seen[1] > poorest() {
+                status = poor(io, seen);
+            } else {
+                list(io, "moved", by, 0, 2, 1000000.0);
+                errors(io, "seen", seen);
+            }
+        }
+    }
+    return status;
+}
+
+fn aim[&i, &g](io: &!i Io, args: &g Args) -> [io_write, args] int {
+    var status = 0;
+    region r {
+        let good = alloc_slice[r](5, 0.0);
+        let x = alloc_slice[r](3, 0.0);
+        let by = alloc_slice[r](2, 0.0);
+        let goal = alloc_slice[r](5, 0.0);
+        var fine = numbers(args, 2, 5, 1000.0, good, 0);
+        fine = numbers(args, 7, 3, 1000000.0, x, 0) && fine;
+        fine = numbers(args, 10, 2, 1000000.0, by, 0) && fine;
+        if !fine {
+            say(io, "refused shape\n");
+            status = 2;
+        } else {
+            let got = handeye.aim(good, x, by[0], by[1], 0.0, 0.0, goal);
+            if got != 0 {
+                status = refused(io, got);
+            } else {
+                list(io, "goal", goal, 0, 5, 1000.0);
+            }
+        }
+    }
+    return status;
+}
+
+fn most_step() -> [] float {
+    return 4.0;
+}
+
+fn size(x: float) -> [] float {
+    if x < 0.0 {
+        return 0.0 - x;
+    }
+    return x;
+}
+
+// The steps from `asked` to `goal`, whole degrees, no joint more than most_step() in one.
+fn steps[&i, &a, &g](io: &!i Io, asked: &a [float], goal: &g [float]) -> [io_write] int {
+    var most = 0.0;
+    var k = 0;
+    while k < 5 {
+        if size(goal[k] - asked[k]) > most {
+            most = size(goal[k] - asked[k]);
+        }
+        k = k + 1;
+    }
+    var n = truncate(most / most_step());
+    if float_of(n) * most_step() < most {
+        n = n + 1;
+    }
+    var i = 1;
+    while i <= n {
+        say(io, "step");
+        k = 0;
+        while k < 5 {
+            say(io, " ");
+            io.print_int(io, rounded(asked[k] + (goal[k] - asked[k]) * float_of(i) / float_of(n)));
+            k = k + 1;
+        }
+        io.newline(io);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn steer[&i, &g](io: &!i Io, args: &g Args) -> [io_read, io_write, args] int {
+    var status = 0;
+    region r {
+        let rows = alloc_slice[r](most_rows() * 7, 0.0);
+        let role = alloc_slice[r](most_rows(), 0);
+        let model = alloc_slice[r](camfit.model_size(), 0.0);
+        let x = alloc_slice[r](3, 0.0);
+        let good = alloc_slice[r](5, 0.0);
+        let way = alloc_slice[r](2, 0.0);
+        let asked = alloc_slice[r](5, 0.0);
+        let by = alloc_slice[r](2, 0.0);
+        let goal = alloc_slice[r](5, 0.0);
+        let lag = alloc_slice[r](5, 0.0);
+        let next = alloc_slice[r](5, 0.0);
+        let seen = alloc_slice[r](3, 0.0);
+        var fine = numbers(args, 2, 3, 1000000.0, model, 12);
+        fine = numbers(args, 2, 3, 1000000.0, x, 0) && fine;
+        fine = numbers(args, 5, 12, 1000000000.0, model, 0) && fine;
+        fine = numbers(args, 17, 5, 1000.0, good, 0) && fine;
+        fine = numbers(args, 22, 2, 1000000.0, way, 0) && fine;
+        fine = numbers(args, 24, 5, 1.0, asked, 0) && fine;
+        let count = read_rows(io, rows, role);
+        var late = false;
+        var k = 0;
+        while k < 5 && count > 0 {
+            lag[k] = rows[(count - 1) * 7 + k] - asked[k];
+            late = late || size(lag[k]) > most_step();
+            k = k + 1;
+        }
+        if !fine || count < 0 {
+            say(io, "refused shape\n");
+            status = 2;
+        } else if count == 0 {
+            say(io, "refused rows 0\n");
+            status = 1;
+        } else if late {
+            say(io, "refused lag\n");
+            status = 1;
+        } else if handeye.moved(model, rows, count, by) != 0 {
+            say(io, "refused alike\n");
+            status = 1;
+        } else {
+            measure(model, rows, role, count, 0, by[0], by[1], seen);
+            if seen[1] > poorest() {
+                status = poor(io, seen);
+            } else {
+                let got = handeye.aim(good, x, by[0], by[1], way[0], way[1], goal);
+                if got != 0 {
+                    status = refused(io, got);
+                } else {
+                    let left = handeye.whole(goal, lag, next);
+                    list(io, "moved", by, 0, 2, 1000000.0);
+                    steps(io, asked, next);
+                    k = 0;
+                    while k < 5 {
+                        goal[k] = next[k] + lag[k];
+                        k = k + 1;
+                    }
+                    handeye.project(model, goal, by[0], by[1], seen);
+                    list(io, "mark", seen, 0, 2, 1000.0);
+                    seen[0] = left;
+                    list(io, "left", seen, 0, 1, 1000000.0);
+                }
+            }
+        }
+    }
+    return status;
+}
+
+fn shift[&i, &g](io: &!i Io, args: &g Args) -> [io_write, args] int {
+    var status = 0;
+    region r {
+        let stand = alloc_slice[r](5, 0.0);
+        let asked = alloc_slice[r](5, 0.0);
+        let by = alloc_slice[r](3, 0.0);
+        let x = alloc_slice[r](3, 0.0);
+        let goal = alloc_slice[r](5, 0.0);
+        let lag = alloc_slice[r](5, 0.0);
+        let next = alloc_slice[r](5, 0.0);
+        var fine = numbers(args, 2, 5, 1000.0, stand, 0);
+        fine = numbers(args, 7, 5, 1.0, asked, 0) && fine;
+        fine = numbers(args, 12, 3, 1000000.0, by, 0) && fine;
+        var late = false;
+        var k = 0;
+        while k < 5 {
+            lag[k] = stand[k] - asked[k];
+            late = late || size(lag[k]) > most_step();
+            k = k + 1;
+        }
+        if !fine {
+            say(io, "refused shape\n");
+            status = 2;
+        } else if late {
+            say(io, "refused lag\n");
+            status = 1;
+        } else if size(by[2]) > handeye.farthest() {
+            status = refused(io, -1);
+        } else {
+            handeye.tip(stand, x);
+            let got = handeye.aim(stand, x, by[0], by[1], by[2], 0.0, goal);
+            if got != 0 {
+                status = refused(io, got);
+            } else {
+                x[0] = handeye.whole(goal, lag, next);
+                steps(io, asked, next);
+                list(io, "left", x, 0, 1, 1000000.0);
+            }
+        }
+    }
+    return status;
+}
+
+fn run[&i, &g](io: &!i Io, args: &g Args) -> [io_read, io_write, args] int {
+    let n = arg_count(args);
+    if n == 2 && same(arg(args, 1), "fit") {
+        return fit(io);
+    }
+    if n == 17 && same(arg(args, 1), "moved") {
+        return moved(io, args);
+    }
+    if n == 12 && same(arg(args, 1), "aim") {
+        return aim(io, args);
+    }
+    if n == 29 && same(arg(args, 1), "steer") {
+        return steer(io, args);
+    }
+    if n == 15 && same(arg(args, 1), "shift") {
+        return shift(io, args);
+    }
+    say(io, "usage: eye fit < rows | eye moved <x y z> <12 numbers> < rows | eye aim <five angles> <x y z> <dx dy> | eye steer <x y z> <12 numbers> <five angles> <up> <side> <five asked> < rows | eye shift <five angles> <five asked> <dx dy up>\n");
+    return 2;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(net);
+    release(clock);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(signals);
+    release(exec);
+    var status = 0;
+    borrow args as &g in {
+        borrow mut io as &!i in {
+            status = run(i, g);
+        }
+    }
+    release(args);
+    release(io);
+    return status;
+}

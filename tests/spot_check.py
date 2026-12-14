@@ -25,10 +25,14 @@ def yuyv(y, u, v):
     return out.tobytes()
 
 
-def expected(y, u, v, box, least):
+def expected(y, u, v, box, least, part=None):
     uu = np.repeat(u, 2, axis=1)
     vv = np.repeat(v, 2, axis=1)
     m = (y >= box[0]) & (y <= box[1]) & (uu >= box[2]) & (uu <= box[3]) & (vv >= box[4]) & (vv <= box[5])
+    if part:
+        inside = np.zeros_like(m)
+        inside[part[2] : part[3] + 1, part[0] : part[1] + 1] = True
+        m &= inside
     ys, xs = np.nonzero(m)
     n = len(xs)
     if n < least:
@@ -38,8 +42,8 @@ def expected(y, u, v, box, least):
     return "spot %d %d %d %d %d %d %d" % (n, centre(int(xs.sum())), centre(int(ys.sum())), xs.min(), xs.max(), ys.min(), ys.max())
 
 
-def run(spot, data, w, h, box, least):
-    args = [spot, str(w), str(h)] + [str(b) for b in box] + [str(least)]
+def run(spot, data, w, h, box, least, part=None):
+    args = [spot, str(w), str(h)] + [str(b) for b in box] + [str(least)] + [str(p) for p in part or ()]
     done = subprocess.run(args, input=data, capture_output=True)
     return done.stdout.decode().strip(), done.returncode
 
@@ -59,14 +63,14 @@ def main():
     rng = np.random.default_rng(7)
     failures = 0
 
-    def check(name, y, u, v, box, least=1, data=None, want=None, status=0):
+    def check(name, y, u, v, box, least=1, data=None, want=None, status=0, part=None):
         nonlocal failures
         h, w = y.shape
         if data is None:
             data = yuyv(y.astype(np.uint8), u.astype(np.uint8), v.astype(np.uint8))
         if want is None:
-            want = expected(y, u, v, box, least)
-        got, code = run(spot, data, w, h, box, least)
+            want = expected(y, u, v, box, least, part)
+        got, code = run(spot, data, w, h, box, least, part)
         good = got == want and code == status
         print("%s %s: %s%s" % ("ok" if good else "FAIL", name, got, "" if good else "  (wanted %s, status %d)" % (want, code)))
         failures += 0 if good else 1
@@ -127,6 +131,16 @@ def main():
         lo = r.integers(0, 128, 3)
         box = (int(lo[0]), int(lo[0]) + 127, int(lo[1]), int(lo[1]) + 127, int(lo[2]), int(lo[2]) + 127)
         check("random %d" % seed, yr, ur, vr, box)
+
+    # A part of the picture: one blob of the two; random parts, odd columns too; a part turned round is refused.
+    check("a part", y2, u2, v2, PINK, part=(200, 300, 60, 120))
+    for seed in (4, 5):
+        r = np.random.default_rng(seed)
+        yr, ur, vr = r.integers(0, 256, (60, 80), dtype=np.int64), r.integers(0, 256, (60, 40), dtype=np.int64), r.integers(0, 256, (60, 40), dtype=np.int64)
+        a, b = sorted(r.integers(0, 80, 2).tolist()), sorted(r.integers(0, 60, 2).tolist())
+        check("a random part %d" % seed, yr, ur, vr, (20, 230, 30, 220, 30, 220), part=(a[0], a[1], b[0], b[1]))
+    check("a part turned round", y2, u2, v2, PINK, part=(300, 200, 60, 120), status=2,
+          want="spot: the part of the picture is <xlo> <xhi> <top> <bottom>, each low one no more than its high one")
 
     # A picture one byte short, and one byte long: refused, status 1.
     data = yuyv(y.astype(np.uint8), u.astype(np.uint8), v.astype(np.uint8))

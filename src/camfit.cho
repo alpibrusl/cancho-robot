@@ -35,7 +35,7 @@ pub fn row_size() -> [] int {
 }
 
 // Solve a x = b in place (n x n, row-major, partial pivoting): x in `b`. 0, or -1 if a pivot is too small.
-fn solve[&a, &b](a: &!a [float], b: &!b [float], n: int) -> [] int {
+pub fn solve[&a, &b](a: &!a [float], b: &!b [float], n: int) -> [] int {
     var col = 0;
     while col < n {
         var best = col;
@@ -822,14 +822,11 @@ pub fn fit[&r, &m](rows: &r [float], n: int, held: bool, height: float, model: &
         return -1;
     }
     var status = 0;
-    region a {
-        let g = alloc_slice[a](n * 12, 0.0);
-        let uv = alloc_slice[a](n * 2, 0.0);
-        let pose = alloc_slice[a](16, 0.0);
-        let angles = alloc_slice[a](5, 0.0);
-        let centre = alloc_slice[a](3, 0.0);
-        var cx = 0.0;
-        var cy = 0.0;
+    region b {
+        let g = alloc_slice[b](n * 12, 0.0);
+        let pixels = alloc_slice[b](n * 2, 0.0);
+        let pose = alloc_slice[b](16, 0.0);
+        let angles = alloc_slice[b](5, 0.0);
         var r = 0;
         while r < n {
             var k = 0;
@@ -844,11 +841,61 @@ pub fn fit[&r, &m](rows: &r [float], n: int, held: bool, height: float, model: &
                 g[r * 12 + k * 3 + 1] = pose[k * 4 + 1];
                 g[r * 12 + k * 3 + 2] = pose[k * 4 + 2];
                 g[r * 12 + 9 + k] = pose[k * 4 + 3];
-                centre[k] = centre[k] + pose[k * 4 + 3];
                 k = k + 1;
             }
-            cx = cx + rows[r * 7 + 5];
-            cy = cy + rows[r * 7 + 6];
+            pixels[r * 2] = rows[r * 7 + 5];
+            pixels[r * 2 + 1] = rows[r * 7 + 6];
+            r = r + 1;
+        }
+        status = fit_poses(g, pixels, n, model);
+        if status == 0 {
+            // Then the pinhole (D6), on the rows as they came: the poses again (fit_poses wrote over them), the pixels as seen.
+            r = 0;
+            while r < n {
+                var k = 0;
+                while k < 5 {
+                    angles[k] = rows[r * 7 + k];
+                    k = k + 1;
+                }
+                kinematics.forward(angles, pose);
+                k = 0;
+                while k < 3 {
+                    g[r * 12 + k * 3] = pose[k * 4];
+                    g[r * 12 + k * 3 + 1] = pose[k * 4 + 1];
+                    g[r * 12 + k * 3 + 2] = pose[k * 4 + 2];
+                    g[r * 12 + 9 + k] = pose[k * 4 + 3];
+                    k = k + 1;
+                }
+                r = r + 1;
+            }
+            status = pinhole(g, pixels, n, held, height, model);
+        }
+    }
+    return status;
+}
+
+// The same from `n` poses in hand: `g` holds 12 floats a row, R row-major then t, and is written over; `pixels` x and
+// y. The point fitted is the o of R o + t. `fit` gives the gripper's poses, for a marker on it and a camera that
+// stands still; `handeye` gives their inverses, for a camera on it and a marker that stands still.
+pub fn fit_poses[&g, &u, &m](g: &!g [float], pixels: &u [float], n: int, model: &!m [float]) -> [] int {
+    if n < fewest() || len(g) < n * 12 || len(pixels) < n * 2 || len(model) < model_size() {
+        return -1;
+    }
+    var status = 0;
+    region a {
+        let uv = alloc_slice[a](n * 2, 0.0);
+        let centre = alloc_slice[a](3, 0.0);
+        var cx = 0.0;
+        var cy = 0.0;
+        var r = 0;
+        while r < n {
+            var k = 0;
+            while k < 3 {
+                centre[k] = centre[k] + g[r * 12 + 9 + k];
+                k = k + 1;
+            }
+            cx = cx + pixels[r * 2];
+            cy = cy + pixels[r * 2 + 1];
             r = r + 1;
         }
         let nf = float_of(n);
@@ -865,8 +912,8 @@ pub fn fit[&r, &m](rows: &r [float], n: int, held: bool, height: float, model: &
             let dy = g[r * 12 + 10] - centre[1];
             let dz = g[r * 12 + 11] - centre[2];
             spread = spread + sqrt(dx * dx + dy * dy + dz * dz);
-            let du = rows[r * 7 + 5] - cx;
-            let dv = rows[r * 7 + 6] - cy;
+            let du = pixels[r * 2] - cx;
+            let dv = pixels[r * 2 + 1] - cy;
             pspread = pspread + sqrt(du * du + dv * dv);
             r = r + 1;
         }
@@ -882,8 +929,8 @@ pub fn fit[&r, &m](rows: &r [float], n: int, held: bool, height: float, model: &
                     g[r * 12 + 9 + k] = s * (g[r * 12 + 9 + k] - centre[k]);
                     k = k + 1;
                 }
-                uv[r * 2] = kk * (rows[r * 7 + 5] - cx);
-                uv[r * 2 + 1] = kk * (rows[r * 7 + 6] - cy);
+                uv[r * 2] = kk * (pixels[r * 2] - cx);
+                uv[r * 2 + 1] = kk * (pixels[r * 2 + 1] - cy);
                 r = r + 1;
             }
             let pn = alloc_slice[a](12, 0.0);
@@ -949,30 +996,6 @@ pub fn fit[&r, &m](rows: &r [float], n: int, held: bool, height: float, model: &
                 model[12] = on[0] / s;
                 model[13] = on[1] / s;
                 model[14] = on[2] / s;
-                // Then the pinhole (D6), on the rows as they came: the poses again, the pixels as seen.
-                let rg = alloc_slice[a](n * 12, 0.0);
-                let ruv = alloc_slice[a](n * 2, 0.0);
-                r = 0;
-                while r < n {
-                    var k = 0;
-                    while k < 5 {
-                        angles[k] = rows[r * 7 + k];
-                        k = k + 1;
-                    }
-                    kinematics.forward(angles, pose);
-                    k = 0;
-                    while k < 3 {
-                        rg[r * 12 + k * 3] = pose[k * 4];
-                        rg[r * 12 + k * 3 + 1] = pose[k * 4 + 1];
-                        rg[r * 12 + k * 3 + 2] = pose[k * 4 + 2];
-                        rg[r * 12 + 9 + k] = pose[k * 4 + 3];
-                        k = k + 1;
-                    }
-                    ruv[r * 2] = rows[r * 7 + 5];
-                    ruv[r * 2 + 1] = rows[r * 7 + 6];
-                    r = r + 1;
-                }
-                status = pinhole(rg, ruv, n, held, height, model);
             }
         }
     }
