@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cancho-robot: a robot arm controller whose authority you can check</title>
-<meta name="description" content="Research: driving the SO-101 arms of an XLeRobot from cancho, with a safety core every motion goes through and an authority report the compiler derives. The read side and the safety core are built and measured; nothing moves a servo yet.">
+<meta name="description" content="Research: driving the SO-101 arms of an XLeRobot from cancho, with a safety core every motion goes through and an authority report the compiler derives. On cancho-os, a policy run in cancho reaches targets 1.9 mm away on average.">
 <meta property="og:title" content="cancho-robot: a robot arm controller whose authority you can check">
-<meta property="og:description" content="Can the compiler prove that only the safety core can move the arms? Research: the whole robot read from cancho, the safety core judged on data; nothing moves a servo yet.">
+<meta property="og:description" content="Can the compiler prove that only the safety core can move the arms? Research: the left arm reaches through the safety core, run by cancho-os; 1.9 mm over 48 targets.">
 <meta property="og:image" content="https://alpibrusl.github.io/cancho-robot/assets/cancho-robot-logo-256.png">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" type="image/png" href="assets/cancho-robot-icon-64.png">
@@ -139,24 +139,24 @@ ul.why span { color: var(--muted); font-size: .95rem; }
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="wrap">
   <a class="brand" href="#top"><img class="mark" src="assets/cancho-robot-icon-64.png" alt="" width="28" height="28">robot</a>
-  <nav aria-label="Sections"><a href="#why">Why</a><a href="#v1">v1</a><a class="opt" href="#built">How it is built</a><a class="opt" href="#question">The question</a><a class="opt" href="#plan">Plan</a><a href="https://github.com/alpibrusl/cancho-robot">GitHub</a></nav>
+  <nav aria-label="Sections"><a href="#why">Why</a><a href="#works">What works</a><a class="opt" href="#built">How it runs</a><a class="opt" href="#question">Which buses</a><a href="https://github.com/alpibrusl/cancho-robot">GitHub</a></nav>
 </div></header>
 <main id="main"><div class="wrap">
 
 <section class="hero" style="padding-top:3.5rem">
   <div>
-    <p class="badge"><i></i>Research &middot; reads the whole robot &middot; nothing moves a servo yet</p>
+    <p class="badge"><i></i>Research &middot; the left arm reaches through the safety core</p>
     <h1>A robot arm controller whose authority you can check.</h1>
     <p class="lead">Driving the SO-101 arms of an XLeRobot from cancho: the servo bus, calibration, kinematics and a safety core every motion goes through, with an authority report the compiler derives.</p>
     <p class="sub">The question it exists to answer: can the compiler prove that the only thing able to move the arms is the safety core, and that a teleoperator, a learned policy or a second program cannot reach the servo bus?</p>
-    <div class="cta"><a class="btn primary" href="#why">Why</a><a class="btn ghost" href="https://github.com/alpibrusl/cancho-robot/issues/16">The plan</a></div>
+    <div class="cta"><a class="btn primary" href="#works">What works</a><a class="btn ghost" href="https://github.com/alpibrusl/cancho-robot/issues/16">The plan</a></div>
   </div>
   <img class="logo" src="assets/cancho-robot-logo-256.png" alt="cancho-robot: a granite spire among rocks, with circuit traces, a small robot arm and a robot sitting at its foot" width="256" height="256">
 </section>
 
 <section id="why">
   <h2>Why a robot, and why cancho</h2>
-  <p class="sub">The arms run today from Python. In two weeks on real hardware, the defects that mattered were not about speed. They were about who could move the arm, and through which checks.</p>
+  <p class="sub">The arms were first driven from Python. In two weeks on real hardware, the defects that mattered were not about speed. They were about who could move the arm, and through which checks.</p>
   <div class="grid">
     <div><h3>One owner of the bus</h3><p>Two programs held the same servo bus at once, each with its own idea of where the arm was. A bus that is a linear resource has one owner, and the compiler says so.</p></div>
     <div><h3>No path around the safety core</h3><p>Every motion was meant to pass the workspace and collision checks, and a recording path did not. Here, moving an arm takes a capability that only the safety core holds.</p></div>
@@ -165,49 +165,37 @@ ul.why span { color: var(--muted); font-size: .95rem; }
   </div>
 </section>
 
-<section id="v1">
-  <h2>What v1 will do</h2>
-  <p class="sub">One SO-101 arm, then both. Everything here is a plan, written down in the epic, and nothing is promised until it is built and measured.</p>
-  <div class="cols">
-    <div><h3>In v1</h3><ul>
-      <li>The serial bus at 1 Mbaud and the Feetech STS protocol, bounded and total</li>
-      <li>Calibration from the existing LeRobot files: the same degrees LeRobot reports</li>
-      <li>Forward and inverse kinematics for the SO-101</li>
-      <li>A safety core: workspace with typed frames, joint limits, capsule collisions, speed limit, deadman</li>
-      <li>Keyboard teleoperation in a terminal, joint by joint</li>
-      <li>A local boundary for Python: it can ask for motion and read state, and cannot reach the bus</li>
-    </ul></div>
-    <div class="no"><h3>Not in v1</h3><ul>
-      <li>Cameras, dataset writing, training and learned policies (they stay in Python)</li>
-      <li>The wheeled base and the camera tower</li>
-      <li>A real-time guarantee</li>
-    </ul></div>
+<section id="works">
+  <h2>What works</h2>
+  <p class="sub">Measured on the robot, each with its setup and numbers in the research log or cancho-os&rsquo;s docs.</p>
+  <div class="stats">
+    <div><b>1.9 mm</b><span>the policy&rsquo;s mean distance from 48 targets on the real arm, by the servos&rsquo; readings (round 5)</span></div>
+    <div><b>48 / 48</b><span>of those targets reached within 1 cm (16 runs on the arm)</span></div>
+    <div><b>0</b><span>failed reads in 48,000 a side, 16 servos, ticks equal to scservo_sdk&rsquo;s</span></div>
+    <div><b>~3 px</b><span>the camera above the arm, fitted from a marker on the gripper (about 3 mm at the table)</span></div>
+  </div>
+  <div class="grid">
+    <div><h3>Reading the robot</h3><p>The bus at 1 Mbaud, the Feetech STS codec and calibration to LeRobot&rsquo;s degrees, held to differential and mutation tests in CI.</p></div>
+    <div><h3>The safety core</h3><p>Joint limits, a workspace with typed frames, capsule collisions with the tower, the tray and the other arm, and a speed clamp, judged on recorded data.</p></div>
+    <div><h3>Moving the arm</h3><p>On <a href="https://github.com/alpibrusl/cancho-os">cancho-os</a>, one function builds a packet that writes, and the only goals it sends are the ones <code>safety.approve</code> wrote. In CI every packet on a simulated bus is judged.</p></div>
+    <div><h3>A policy, run in cancho</h3><p>Trained in a simulator built from the arm&rsquo;s own motion, then run on the board every cycle from what it reads (<code>src/policy.cho</code>).</p></div>
+    <div><h3>A camera</h3><p><code>spot</code> finds a colour in a picture and keeps no picture; <code>fitcam</code> finds where the camera is from where it saw the gripper. A ruler agrees with the height it found.</p></div>
   </div>
 </section>
 
 <section id="built">
-  <h2>How it is built</h2>
-  <p class="sub">One controller process owns the buses; everything else is a client. This is the target shape, not a built one.</p>
-  <div class="term" role="img" aria-label="The target structure, a design aim"><div class="bar"><i></i><i></i><i></i></div>
-<pre><span class="c"># target, not built</span>
-keyboard / policy / recorder (Python) --request--&gt; safety core --command--&gt; servo bus
-                                       &lt;--state----               &lt;--state---
-<span class="c"># the safety core is the only holder of the capability that writes a goal position</span></pre></div>
+  <h2>How it runs</h2>
+  <p class="sub">On a Raspberry Pi 4 running cancho-os, with no Linux underneath. The policy is a program the owner approved; the kernel holds the bus.</p>
+  <div class="term" role="img" aria-label="How a reach runs on cancho-os"><div class="bar"><i></i><i></i><i></i></div>
+<pre><span class="c"># every cycle, on the board</span>
+REACH.ELF (policy) --goal--&gt; kernel: safety.approve --packet--&gt; servo bus (USB)
+                   &lt;--angles--                           &lt;--ticks---
+<span class="c"># one function builds a packet that writes; its goals are only those the safety core approved</span></pre></div>
 </section>
 
 <section id="question">
-  <h2>The question that decides the headline</h2>
-  <p class="sub">The report should name the buses the controller can touch. A serial port is a file, and cancho opens files under a path-narrowed capability; but raw mode at 1 Mbaud needs <code>tcsetattr</code> and, on macOS, the <code>IOSSIOSPEED</code> ioctl: today, a foreign call, reported symbol by symbol rather than device by device. Either cancho grows a way to configure a serial device without a foreign call (<a href="https://github.com/alpibrusl/cancho/issues/387">cancho#387</a>), or v1 says plainly that its device set is enforced in code. Until that is settled it is a target, not a claim.</p>
-</section>
-
-<section id="plan">
-  <h2>Plan</h2>
-  <p class="sub">The design document comes first, and the first experiment is read-only: open the bus from cancho and get one servo to answer a ping. The epic lists the tasks in the order they would be taken: <a href="https://github.com/alpibrusl/cancho-robot/issues/16">cancho-robot#16</a>.</p>
-</section>
-
-<section id="status">
-  <h2>Status</h2>
-  <p class="sub"><strong>Research.</strong> Built and measured: the bus opened at 1 Mbaud, the protocol codec, the whole robot read from the Raspberry Pi 5 (16 servos, 48,000 reads a side, 0 failures, ticks equal to scservo_sdk's), calibration, kinematics and the safety core judged on data. Nothing on the main branch moves a servo: actuation is in review, against a simulated bus. The README has the table, the research log has every setup and number.</p>
+  <h2>Which buses</h2>
+  <p class="sub">The authority report should name the buses the controller can touch. On cancho-os it does: the kernel reaches hardware only through capabilities bounded to exact register ranges, and the compiler&rsquo;s report lists them (<a href="https://github.com/alpibrusl/cancho-os/blob/main/docs/authority.txt">docs/authority.txt</a>). On macOS or Linux, the serial port at 1 Mbaud needs <code>tcsetattr</code> and, on macOS, the <code>IOSSIOSPEED</code> ioctl. Those are foreign calls, which the report lists symbol by symbol rather than device by device (<a href="https://github.com/alpibrusl/cancho/issues/387">cancho#387</a>).</p>
 </section>
 
 </div></main>
