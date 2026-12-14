@@ -16,6 +16,10 @@ rest pose and box:
               every corner of the box between two steps (the joints do not move together) leaves the arm clear of the tower
               and the tray at the left mount by the safety core's margin
               (tests/basket_check.py's capsules, which share no code with safety.cho)
+  way         `poses way <from> <to>`: 300 moves of a carry (the arm low over the tray, the base anywhere, 4 degrees
+              apart at most) are `clear` or `refused` as numpy's capsules and the workspace bound say, every pose
+              between counted; those within 0.2 mm of a bound are left out
+  way refused two poses 5 degrees apart, nine numbers, a word that is not one: exit 2 and no verdict
   outside     a box of one pose whose gripper is over the base: exit 3 and no step
   refused     a count of 0, a count of 101, a box whose least is over its most, a word that is not a number, and
               too few arguments: exit 2 and no step
@@ -126,6 +130,30 @@ def main():
                 at = q
     hits = sum(1 for g in gaps if g < -1e-4)
     check("basket", walked and hits == 0, f"{len(gaps)} steps, {hits} hit the tower or the tray, the least gap {min(gaps) * 1000:.1f} mm over the margin")
+
+    # `poses way`: one move judged as numpy judges it, on poses of a carry (the arm low over the tray, the base anywhere)
+    import numpy as np
+    rng = np.random.default_rng(5)
+    same = near = clear = 0
+    wrong = []
+    for _ in range(300):
+        a = [int(rng.integers(-40, 50)), int(rng.integers(-36, -26)), int(rng.integers(34, 54)), int(rng.integers(80, 104)), 0]
+        b = [a[0] + int(rng.integers(-4, 5))] + a[1:]
+        gap = min(clearance(list(p)) for p in itertools.product(*[sorted(set(range(min(x, y), max(x, y) + 1, 2)) | {x, y}) for x, y in zip(a, b)]))
+        fits = min(room(a), room(b)) - 0.01
+        if abs(gap) < 2e-4 or abs(fits) < 2e-4:
+            near += 1
+            continue
+        code, out = run(tool, ["way"] + a + b)
+        want = gap > 0 and fits > 0
+        clear += want
+        if (code, out.strip()) == ((0, "clear") if want else (3, "refused")):
+            same += 1
+        else:
+            wrong.append((a, b, code))
+    check("way", not wrong and clear > 50 and same - clear > 30, f"{same} moves as numpy judges them, {clear} clear, {near} too near a bound to say{', first wrong ' + str(wrong[0]) if wrong else ''}")
+    far = [run(tool, ["way"] + REST + [REST[0] + 5] + REST[1:]), run(tool, ["way"] + REST + REST[:4]), run(tool, ["way"] + REST + REST[:4] + ["x"])]
+    check("way refused", all(c == 2 and "clear" not in o.split() for c, o in far), " ".join(str(c) for c, _ in far))
 
     code, out = run(tool, [1, 5] + REST + [5, 5, -95, -95, 78, 78, -93, -93, 15, 15])
     check("outside", code == 3 and "step" not in out, f"exit {code}")

@@ -176,6 +176,34 @@ def main():
         ended = np.linalg.norm(forward(s2["pose"])[:3, 3] - z0) * 1000
         check("down ends off", code == 1 and s2["asked"] == grasp and "not back where the lift began" in out and ended > 1.5, "exit %d, truly %.1f mm off, %r" % (code, ended, out.splitlines()[-1][:70]))
 
+        # carry.sh: after a lift, the base turned and the thing down again at its height; a way the safety core refuses is not begun.
+        def carry(turn, **more):
+            path = os.path.join(tmp, "state.json")
+            if more:
+                json.dump(dict(json.load(open(path)), **more), open(path, "w"))
+            env = dict(os.environ, SAY=os.path.join(tmp, "say.sh"), YES="yes", WALK=os.path.join(tmp, "lift.walk"))
+            done = subprocess.run(["sh", os.path.join(here, "..", "tools", "carry.sh"), str(turn)], env=env, capture_output=True, text=True, timeout=300)
+            return done.returncode, (done.stdout + done.stderr).strip(), json.load(open(path))
+
+        code, out, s = lift([30000] + grasp, **begin)
+        lifted = s["steps"]
+        code, out, s2 = carry(-20)
+        at = forward(s2["pose"])[:3, 3]
+        want = forward([begin["pose"][0] - 20] + begin["pose"][1:])[:3, 3]
+        moved = np.linalg.norm(at[:2] - z0[:2]) * 1000
+        check("a carry", code == 0 and out.startswith("carried:") and s2["asked"] == [-2.0] + [float(v) for v in grasp[1:]] and s2["steps"] == 2 * lifted + 5 and np.abs(at - want).max() < 0.0015 and moved > 20,
+              "exit %d, %d steps, the gripper %.1f mm to the side, %.1f mm up, %s mm from the same pose turned" % (code, s2["steps"], moved, (at[2] - z0[2]) * 1000, np.round((at - want) * 1000, 1).tolist()))
+        code, out, s3 = carry(-20)
+        check("a carry with no lift", code == 2 and s3["steps"] == s2["steps"], "exit %d, %r" % (code, out[-45:]))
+        code, out, s = lift([30000] + grasp, **begin)
+        code, out, s2 = carry(30)
+        check("a carry into the tower", code == 1 and "nothing moved" in out and s2["steps"] == s["steps"], "exit %d, %d steps more, %r" % (code, s2["steps"] - s["steps"], out[-70:]))
+        code, out, s2 = carry(-20, refuse=s["steps"] + 3)
+        check("a carry refused", code == 1 and "refused: collision.tower" in out and s2["steps"] == s["steps"] + 3, "exit %d, %d steps more" % (code, s2["steps"] - s["steps"]))
+        code, out, s = lift([30000] + grasp, **begin)
+        code, out, s2 = carry(-20, back=2.5)
+        check("a carry that ends high", code == 1 and "not at the height" in out, "exit %d, %r" % (code, out.splitlines()[-1][:70]))
+
         # walk.sh: a kept walk from its first pose, and back; from another pose, or with a jump in the file, nothing is asked.
         REST = [4, -101, 96, -95, 8]
         kept = os.path.join(here, "..", "taught", "hover.walk")
