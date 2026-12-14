@@ -1,0 +1,107 @@
+edition 7;
+import std.io;
+import reach;
+import so101;
+
+// A test driver for `tests/basket_check.py`: `reach.in_basket` behind a pipe (round 6, cancho-os docs/rounds.md).
+// It first prints `ready <1|0>`, whether `reach.ready`'s pose is one of the basket's; then for every
+// five whole numbers read (a pose, in thousandths of a degree) one line of two bits: whether the pose is one of the
+// basket's (`in_basket`), and whether the safety core finds it clear at the left mount (`clear_at_left`). It ends at the end of its input, or with 2 at a token that is not a whole number. Standard input and output,
+// nothing else.
+
+fn next[&i, &v](io: &!i Io, value: &!v [int]) -> [io_read] int {
+    var c = getchar(io);
+    while c == ' ' || c == '\n' || c == '\r' || c == '\t' {
+        c = getchar(io);
+    }
+    if c < 0 {
+        return 0;
+    }
+    var negative = false;
+    if c == '-' {
+        negative = true;
+        c = getchar(io);
+    }
+    var digits = 0;
+    var v = 0;
+    while c >= '0' && c <= '9' {
+        if v < 100000000 {
+            v = v * 10 + (c - '0');
+        }
+        digits = digits + 1;
+        c = getchar(io);
+    }
+    if digits == 0 || !(c < 0 || c == ' ' || c == '\n' || c == '\r' || c == '\t') {
+        return -1;
+    }
+    if negative {
+        v = 0 - v;
+    }
+    value[0] = v;
+    return 1;
+}
+
+fn bit[&i](io: &!i Io, yes: bool) -> [io_write] int {
+    if yes {
+        putchar(io, '1');
+    } else {
+        putchar(io, '0');
+    }
+    io.newline(io);
+    return 0;
+}
+
+fn run[&i](io: &!i Io) -> [io_read, io_write] int {
+    region a {
+        let pose = alloc_slice[a](so101.moving(), 0.0);
+        let value = alloc_slice[a](1, 0);
+        var j = 0;
+        while j < so101.moving() {
+            pose[j] = reach.ready(j);
+            j = j + 1;
+        }
+        io.write_all(io, "ready ");
+        bit(io, reach.in_basket(pose));
+        while true {
+            j = 0;
+            while j < so101.moving() {
+                let got = next(io, value);
+                if got == 0 && j == 0 {
+                    flush_out(io);
+                    return 0;
+                }
+                if got != 1 {
+                    flush_out(io);
+                    return 2;
+                }
+                pose[j] = float_of(value[0]) / 1000.0;
+                j = j + 1;
+            }
+            if reach.in_basket(pose) {
+                io.write_all(io, "1 ");
+            } else {
+                io.write_all(io, "0 ");
+            }
+            bit(io, reach.clear_at_left(pose));
+        }
+    }
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(net);
+    release(clock);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(args);
+    release(signals);
+    release(exec);
+    var status = 0;
+    borrow mut io as &!i in {
+        status = run(i);
+    }
+    release(io);
+    return status;
+}

@@ -1,0 +1,3 @@
+# tests/basket_driver.cho with the first task, the simulator and the safety core: standard input and output, nothing else.
+io_read
+io_write

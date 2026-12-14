@@ -6,6 +6,7 @@
 #
 #   SSH_OPTS  options for ssh to the board (a jump host, a host key's name)
 #   PI5       the machine with the front camera and spot (default `pi`); spot and look.sh in its ~/spot
+#   CAMERA    the camera on the Pi 5 (default /dev/video0, the front one)
 #   COLOUR    the marker's box for spot: ylo yhi ulo uhi vlo vhi least (default the pink sticker of 2026-12-10)
 #   BOX       the ten degrees of the box (default round 5's)
 #   OUT       where the walk, the rows and the fit are kept (default build/calib/<seed>)
@@ -26,7 +27,7 @@ mkdir -p "$OUT"
 log() { echo "$*" | tee -a "$OUT/log.txt"; }
 # shellcheck disable=SC2086
 board() { ssh ${SSH_OPTS:-} "$BOARD" "$1" < /dev/null 2> /dev/null | tr -d '\r'; }
-look1() { ssh "$PI5" "SPOT=\$HOME/spot/spot sh \$HOME/spot/look.sh $COLOUR" < /dev/null 2> /dev/null; }
+look1() { ssh "$PI5" "SPOT=\$HOME/spot/spot CAMERA=${CAMERA:-/dev/video0} sh \$HOME/spot/look.sh $COLOUR" < /dev/null 2> /dev/null; }
 # Five looks and the median of their centres, as one `spot <count> <x> <y>` line (the count the median's too); the
 # last look's line when fewer than three found the marker. One look's centre moves by a pixel in lamplight
 # (2026-12-10: 1.03, 1.93 and 3.00 pixels between two looks with nothing moving); the median of five does not.
