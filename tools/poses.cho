@@ -26,6 +26,13 @@ import so101;
 // safety core's own rule (`free`): over the basket (cancho-os docs/rounds.md, round 6) more than half the box's poses
 // hit one or the other. Otherwise it is drawn again, up to most_draws() times; then
 // nothing is printed and the exit is 3.
+//
+//     poses way <five degrees: from> <five degrees: to>
+//
+// says `clear` when the arm may go from one pose to the other by those two rules, every pose between them counted
+// (`box_free`), and `refused` with exit 3 when not; 2 when the two are more than 4 degrees apart at a joint. It is how a
+// script judges a whole way before it asks the arm for its first step (tools/carry.sh): the board judges a pose only
+// from where the arm is.
 
 // The left arm's mount, as cancho-os's arm table and cancho-robot's sim.left_mount have it.
 fn left_mount() -> [] safety.Mount {
@@ -240,7 +247,43 @@ fn walk[&i, &a, &g](io: &!i Io, at: &!a [int], goal: &g [int]) -> [io_write] int
     return 0;
 }
 
+// `poses way`: one move, judged.
+fn way[&i, &g](io: &!i Io, args: &g Args) -> [io_write, args] int {
+    var status = 0;
+    region r {
+        let a = alloc_slice[r](5, 0);
+        let b = alloc_slice[r](5, 0);
+        var good = true;
+        var k = 0;
+        while k < 5 {
+            a[k] = signed(arg(args, 2 + k));
+            b[k] = signed(arg(args, 7 + k));
+            if a[k] < -180 || a[k] > 180 || b[k] < -180 || b[k] > 180 || a[k] - b[k] > most_step() || b[k] - a[k] > most_step() {
+                good = false;
+            }
+            k = k + 1;
+        }
+        if !good {
+            say(io, "usage: poses way <five degrees> <five degrees>, each joint 4 degrees apart at most\n");
+            status = 2;
+        } else if inside(a) && inside(b) && box_free(a, b) {
+            say(io, "clear\n");
+        } else {
+            say(io, "refused\n");
+            status = 3;
+        }
+    }
+    return status;
+}
+
+fn is_way[&w](w: &w [byte]) -> [] bool {
+    return len(w) == 3 && int_of(w[0]) == 'w' && int_of(w[1]) == 'a' && int_of(w[2]) == 'y';
+}
+
 fn run[&i, &g](io: &!i Io, args: &g Args) -> [io_write, args] int {
+    if arg_count(args) == 12 && is_way(arg(args, 1)) {
+        return way(io, args);
+    }
     if arg_count(args) != 18 {
         say(io, "usage: poses <seed> <count> <five degrees: where the arm is> <ten degrees: the box>\n");
         return 2;
