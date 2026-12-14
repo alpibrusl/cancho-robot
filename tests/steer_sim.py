@@ -61,6 +61,7 @@ def say(path, text):
         else:
             for i, v in enumerate(s["pose"]):
                 print("joint %d: %d mdeg, its range 1 to 2" % (i + 1, round(v * 1000)))
+            print("gripper at x %d y %d z %d um" % tuple(np.round(forward(s["pose"])[:3, 3] * 1e6)))
     elif words[:2] == ["arm", "step"]:
         to = [float(w) for w in words[2:]]
         s["steps"] = s.get("steps", 0) + 1
@@ -80,6 +81,8 @@ def look(path, words):
     s = json.load(open(path))
     s["looks"] = s.get("looks", 0) + 1
     json.dump(s, open(path, "w"))
+    if s.get("silent", [0, 0])[0] < s["looks"] <= s.get("silent", [0, 0])[1]:
+        return
     at = pixel(lens(TRUE), in_gripper(truly(s["pose"]), s["cap"])) + np.random.default_rng(s["looks"]).normal(0, 0.5, 2)
     part = [int(w) for w in words[7:]] or [0, 639, 0, 479]
     if s.get("steps", 0) >= s.get("lost", 10**6) or not (part[0] <= at[0] <= part[1] and part[2] <= at[1] <= part[3]):
@@ -109,15 +112,25 @@ def main():
 
         def walk(**state):
             path = os.path.join(tmp, "state.json")
+            wait = str(state.pop("WAIT", 5))
             json.dump(dict(dict(pose=[v + 0.2 for v in HOVER], asked=HOVER, cap=list(cap)), **state), open(path, "w"))
             me = "%s %s" % (sys.executable, os.path.abspath(__file__))
             say_ = os.path.join(tmp, "say.sh")
             with open(say_, "w") as f:
                 f.write('#!/bin/sh\nexec %s say %s "$1"\n' % (me, path))
             os.chmod(say_, 0o755)
-            env = dict(os.environ, SAY=say_, LOOK="%s look %s" % (me, path), YES="yes")
+            env = dict(os.environ, SAY=say_, LOOK="%s look %s" % (me, path), YES="yes", WAIT=wait)
             done = subprocess.run(["sh", os.path.join(here, "..", "tools", "steer.sh"), taught] + [str(v) for v in HOVER], env=env, capture_output=True, text=True, timeout=600)
             return done.returncode, done.stdout + done.stderr, json.load(open(path))
+
+        def lift(words, **state):
+            path = os.path.join(tmp, "state.json")
+            if state:
+                json.dump(state, open(path, "w"))
+            say_ = os.path.join(tmp, "say.sh")
+            env = dict(os.environ, SAY=say_, YES="yes", WALK=os.path.join(tmp, "lift.walk"))
+            done = subprocess.run(["sh", os.path.join(here, "..", "tools", "lift.sh")] + [str(w) for w in words], env=env, capture_output=True, text=True, timeout=300)
+            return done.returncode, (done.stdout + done.stderr).strip(), json.load(open(path))
 
         def check(name, good, detail):
             nonlocal failures
@@ -134,6 +147,25 @@ def main():
             last = out.strip().splitlines()[-1] if out.strip() else ""
             most = dict(refuse=5, lost=12).get(next(iter(state)), 0) if state.get("lost") != 0 else 0
             check(name, code == 1 and last.startswith("stopped:") and want in last and s.get("steps", 0) <= most, "exit %d after %d steps, %r" % (code, s.get("steps", 0), last[:80]))
+        # the camera's machine says nothing for a while (seven looks), then answers: the walk goes on; never again: stopped, and it says which.
+        code, out, s = walk(silent=[12, 19], WAIT=0)
+        off = (in_gripper(truly(s["pose"]), cap) - held) * 1000
+        check("the camera silent a while", code == 0 and "round it" in out and np.abs(off).max() < 2.5, "exit %d, %d looks, the cap %s mm from the good grasp's place" % (code, s["looks"], np.round(off, 1).tolist()))
+        code, out, s = walk(silent=[12, 10**6], WAIT=0)
+        last = out.strip().splitlines()[-1] if out.strip() else ""
+        check("the camera silent for good", code == 1 and "the camera did not answer" in last and "mark is not" not in last and s["looks"] == 25, "exit %d after %d looks, %r" % (code, s["looks"], last[:60]))
+
+        # the lift: the elbow stops 1.8 degrees short going out, so the first steps leave it low; and down again, to where it began.
+        grasp = [18, -28, 51, 82, 0]
+        begin = dict(pose=[17.67, -28.13, 51.21, 82.2, 0.35], asked=grasp)
+        z0 = forward(begin["pose"])[:3, 3]
+        code, out, s = lift([14000] + grasp, **begin)
+        rose = (forward(s["pose"])[:3, 3] - z0) * 1000
+        check("a lift", code == 0 and out.startswith("lifted:") and abs(rose[2] - 14) < 1.5 and np.abs(rose[:2]).max() < 1.5, "exit %d, %d steps, the gripper moved %s mm" % (code, s.get("steps", 0), np.round(rose, 1).tolist()))
+        code, out, s2 = lift(["down"])
+        check("down again", code == 0 and s2["asked"] == grasp and s2["steps"] == 2 * s["steps"], "exit %d, at %s after %d steps" % (code, s2["asked"], s2["steps"]))
+        code, out, s = lift([14000] + grasp, refuse=2, **begin)
+        check("a lift refused", code == 1 and "refused: collision.tower" in out and s["steps"] == 2, "exit %d after %d steps, %r" % (code, s["steps"], out.splitlines()[-1][:60]))
     sys.exit(failures)
 
 

@@ -17,7 +17,8 @@
 # of a degree of a grasp that held with the thing at that place. The jaws must be open, and the arm out over the thing.
 #
 # It stops where it is, the torque on, at a refusal of the board's or of eye's, when the arm does not get there, and when
-# fewer than three looks of five find the mark: so it never goes down on something it has lost. Somebody is at the arm's
+# fewer than three looks of five find the mark: so it never goes down on something it has lost. When the camera does not
+# answer it asks again (WAIT seconds between, default 5) and stops saying so, which is another thing. Somebody is at the arm's
 # power the whole time, and looks from the side before the jaws are closed.
 set -eu
 cd "$(dirname "$0")/.."
@@ -39,13 +40,24 @@ angles() {
   done
   return 1
 }
-# The median of five looks' centres, when three or more found the mark.
+# The median of five looks' centres, when three or more found the mark: status 1 when they did not. A look that says
+# nothing at all (the camera's machine did not answer) is not a look: five are asked again, three times at most, and
+# status 2 says the camera was not heard, which is not the mark being lost.
 look() {
-  for _ in 1 2 3 4 5; do $LOOK "$@" < /dev/null 2> /dev/null || true; done | awk '
+  for _ in 1 2 3; do
+    seen=$(for _ in 1 2 3 4 5; do $LOOK "$@" < /dev/null 2> /dev/null || true; done)
+    [ "$(echo "$seen" | grep -c '^spot \|^none ')" -ge 3 ] && break
+    seen=""
+    sleep "${WAIT:-5}"
+  done
+  [ -n "$seen" ] || return 2
+  echo "$seen" | awk '
     $1 == "spot" { n++; x[n] = $3; y[n] = $4 }
     function median(a,   i, j, t) { for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (a[j] < a[i]) { t = a[i]; a[i] = a[j]; a[j] = t } return a[int((n + 1) / 2)] }
     END { if (n < 3) exit 1; print median(x), median(y) }'
 }
+# What a look that gave no mark says: lost, or not heard.
+lost() { if [ "$1" = 2 ]; then stop "the camera did not answer"; else stop "$2"; fi; }
 # One step; the same line again while the board says it was cut at its 300 ms.
 step() {
   for _ in 1 2 3 4 5 6 7; do
@@ -62,7 +74,7 @@ if [ "${YES:-}" != yes ]; then
   [ "$yes" = yes ] || { echo "steer.sh: nothing moved"; exit 1; }
 fi
 # shellcheck disable=SC2086
-mark=$(look $FIRST) || stop "the mark is not seen"
+mark=$(look $FIRST) || lost $? "the mark is not seen"
 for stage in $STAGES; do
   pose=$(angles) || stop "the arm's angles were not read"
   # shellcheck disable=SC2086
@@ -76,7 +88,7 @@ for stage in $STAGES; do
   x=$(($1 / 1000)); y=$(($2 / 1000))
   x0=$((x > ABOUT ? x - ABOUT : 0)); y0=$((y > ABOUT ? y - ABOUT : 0))
   # shellcheck disable=SC2086
-  mark=$(look $SHADE $x0 $((x + ABOUT)) $y0 $((y + ABOUT))) || stop "the mark is not where it should be ($x $y) at stage $stage"
+  mark=$(look $SHADE $x0 $((x + ABOUT)) $y0 $((y + ABOUT))) || lost $? "the mark is not where it should be ($x $y) at stage $stage"
   echo "stage $stage: at $asked, the mark at $mark, expected $1 $2, $(echo "$plan" | grep '^left')"
 done
 echo "round it: at $asked. The jaws are open: look from the side before closing them."

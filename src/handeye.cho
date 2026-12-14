@@ -302,6 +302,16 @@ fn point[&d, &h, &p, &t](angles: &d [float], held: &h [float], pose: &!p [float]
     return 0;
 }
 
+// Where the gripper's own point is at five angles (degrees), in the base frame, metres.
+pub fn tip[&d, &t](angles: &d [float], at: &!t [float]) -> [] int {
+    region r {
+        let pose = alloc_slice[r](16, 0.0);
+        let origin = alloc_slice[r](3, 0.0);
+        point(angles, origin, pose, at);
+    }
+    return 0;
+}
+
 // The whole degrees to ask for so that the arm, which stands `lag` from what it was last asked, stands nearest to `goal`: of
 // the two whole degrees about each of the first four joints, the sixteen are tried, and the one that puts the gripper's own
 // point nearest to where `goal` has it is kept in `asked`. The distance that is left, in metres.

@@ -200,6 +200,27 @@ def main():
         code, out = steer(asked, stand, by, 0.02, 0.0, rows)
         check(name, code == 1 and out.strip() == want, "exit %d, %r" % (code, out.strip()[:40]))
 
+    # shift: the gripper's own point carried by so much, the arm standing some way from what it was asked.
+    fine, worst = True, 0.0
+    for asked, lag, by in (([18, -28, 51, 82, 0], [-0.33, -0.13, 0.21, 0.2, 0.35], (0, 0, 0.014)), ([4, -30, 51, 83, 0], [-0.3, -0.15, 1.9, -0.36, 0.35], (0.004, -0.003, 0.01)),
+                           ([15, -33, 40, 99, 1], [-0.3, -0.1, 2.1, 0.2, 0.2], (-0.01, 0.006, -0.02))):
+        stand = np.round(np.array(asked) + lag, 3)
+        code, out = run(tool, ["shift"] + [int(round(v * 1000)) for v in stand] + list(asked) + [int(round(v * 1e6)) for v in by], "")
+        walk = [np.array([int(v) for v in l.split()[1:]]) for l in out.splitlines() if l.startswith("step")]
+        if code or not walk:
+            fine = False
+            break
+        there = walk[-1] + (stand - asked)
+        off = np.linalg.norm(forward(there)[:3, 3] - forward(stand)[:3, 3] - by)
+        longest = max(np.abs(b - a).max() for a, b in zip([np.array(asked)] + walk, walk))
+        worst = max(worst, off * 1e3)
+        fine = fine and longest <= 4 and off < 0.0015 and abs(off * 1e6 - parse(out)["left"][0]) < 20 and abs(there[1:4].sum() - stand[1:4].sum()) < 1.6 and walk[-1][4] == asked[4]
+    check("shift", fine, "three moves: at most %.2f mm from the place" % worst)
+    for name, words, want in (("shift-far", [17670, -28131, 51208, 82197, 351, 18, -28, 51, 82, 0, 0, 0, 60000], "refused far"),
+                              ("shift-lag", [17670, -28131, 56208, 82197, 351, 18, -28, 51, 82, 0, 0, 0, 1000], "refused lag")):
+        code, out = run(tool, ["shift"] + words, "")
+        check(name, code == 1 and out.strip() == want, "exit %d, %r" % (code, out.strip()[:40]))
+
     fit_rows = rows_of(q, px, roles)
 
     # poor: looks no camera explains, looks held out that the fit misses, and two looks that put the cap in two places
