@@ -1,0 +1,3 @@
+# tools/miss.cho: the command line and the console, nothing else.
+args
+io_write

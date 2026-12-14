@@ -33,7 +33,7 @@ fc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fc)
 
 MOUNT = np.array([-0.135, 0.123, 0.76])          # sim.left_mount, yaw 0
-RADII = [0.06, 0.055, 0.05, 0.05, 0.055, 0.065]  # safety.link_radius(i + 1)
+RADII = [0.06, 0.055, 0.05, 0.05, 0.055, 0.035]  # safety.link_radius(i + 1); the gripper's as measured 2026-12-12
 TOWER = (np.array([-0.135, 0.0, 0.76]), np.array([-0.135, 0.0, 1.168]), 0.04)
 TRAY_HALF = np.array([0.175, 0.225])
 TRAY_Z = 0.76
@@ -97,6 +97,10 @@ def box_gap(p, q):
 def clearance(degrees):
     """The least gap less the margin of the arm's capsules to the tower and the tray: under 0 is a hit."""
     world = frames(degrees) + MOUNT
+    # the gripper's capsule ends at its tip: its segment stops one radius short of it (safety.tip_link)
+    tip = world[6] - world[5]
+    length = np.linalg.norm(tip)
+    world[6] = world[5] + tip * (max(length - RADII[5], 0.0) / length)
     least = np.inf
     for i in range(6):
         if i > 0:

@@ -1,0 +1,88 @@
+edition 7;
+
+module ray;
+
+// `ray` -- where the ray through a pixel meets a height (cancho-os docs/camera-reach.md, section 9), for `aim` and
+// `miss`. A camera is a 3 x 4 projection P (row-major, any scale and sign): the ray through the pixel (u, v) leaves the
+// camera's centre c = -M^-1 p4 along d = M^-1 (u, v, 1), M the left 3 x 3 of P, turned to the side where a point is in
+// front (det M times the third row's value at it is positive). Pure.
+
+pub fn ok() -> [] int {
+    return 0;
+}
+
+pub fn level() -> [] int {
+    return -1;
+}
+
+pub fn behind() -> [] int {
+    return -2;
+}
+
+pub fn singular() -> [] int {
+    return -3;
+}
+
+// The square of the sine of the least angle to level a ray may have: 20 degrees.
+fn least_sine2() -> [] float {
+    return 0.116977778440511;
+}
+
+// The point where the ray through (u, v) meets z = height, into at[0..3] (metres). ok(); level() if the ray is within
+// 20 degrees of level; behind() if the height is met behind the camera; singular() if P is no camera.
+pub fn meet[&p, &a](p: &p [float], u: float, v: float, height: float, at: &!a [float]) -> [] int {
+    var status = ok();
+    region r {
+        let m = alloc_slice[r](9, 0.0);
+        let inv = alloc_slice[r](9, 0.0);
+        var k = 0;
+        while k < 3 {
+            m[k * 3] = p[k * 4];
+            m[k * 3 + 1] = p[k * 4 + 1];
+            m[k * 3 + 2] = p[k * 4 + 2];
+            k = k + 1;
+        }
+        let det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+        if det == 0.0 {
+            status = singular();
+        } else {
+            inv[0] = (m[4] * m[8] - m[5] * m[7]) / det;
+            inv[1] = (m[2] * m[7] - m[1] * m[8]) / det;
+            inv[2] = (m[1] * m[5] - m[2] * m[4]) / det;
+            inv[3] = (m[5] * m[6] - m[3] * m[8]) / det;
+            inv[4] = (m[0] * m[8] - m[2] * m[6]) / det;
+            inv[5] = (m[2] * m[3] - m[0] * m[5]) / det;
+            inv[6] = (m[3] * m[7] - m[4] * m[6]) / det;
+            inv[7] = (m[1] * m[6] - m[0] * m[7]) / det;
+            inv[8] = (m[0] * m[4] - m[1] * m[3]) / det;
+            let cx = 0.0 - (inv[0] * p[3] + inv[1] * p[7] + inv[2] * p[11]);
+            let cy = 0.0 - (inv[3] * p[3] + inv[4] * p[7] + inv[5] * p[11]);
+            let cz = 0.0 - (inv[6] * p[3] + inv[7] * p[7] + inv[8] * p[11]);
+            var dx = inv[0] * u + inv[1] * v + inv[2];
+            var dy = inv[3] * u + inv[4] * v + inv[5];
+            var dz = inv[6] * u + inv[7] * v + inv[8];
+            var depth = p[8] * dx + p[9] * dy + p[10] * dz;
+            if det < 0.0 {
+                depth = 0.0 - depth;
+            }
+            if depth < 0.0 {
+                dx = 0.0 - dx;
+                dy = 0.0 - dy;
+                dz = 0.0 - dz;
+            }
+            if dz * dz < least_sine2() * (dx * dx + dy * dy + dz * dz) {
+                status = level();
+            } else {
+                let s = (height - cz) / dz;
+                if s <= 0.0 {
+                    status = behind();
+                } else {
+                    at[0] = cx + s * dx;
+                    at[1] = cy + s * dy;
+                    at[2] = height;
+                }
+            }
+        }
+    }
+    return status;
+}

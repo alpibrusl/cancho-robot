@@ -129,6 +129,49 @@ fn answer[&i, &l](io: &!i Io, line: &l [byte]) -> [io_write] int {
             }
             return 0;
         }
+        // `jaw <side> <q 5> <open>`: the verdict of the arm with its jaw `open` degrees from shut and no other arm, then
+        // each of the jaw's capsules' clearance from the tower and from the cart's box.
+        if token(line, 0, span) && is(line, span[0], span[1], "jaw") {
+            let left = int_of(line[4]) == 'l';
+            let q = alloc_slice[a](5, 0.0);
+            var k = 0;
+            while k < 5 {
+                q[k] = float_of_bits(number(line, 2 + k, span));
+                k = k + 1;
+            }
+            let open = float_of_bits(number(line, 7, span));
+            var y = 0.133;
+            if !left {
+                y = -0.133;
+            }
+            let mount = safety.Mount { x: -0.135, y: y, z: 0.76, yaw_deg: 0.0 };
+            let none = alloc_slice[a](0, safety.Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
+            let count = safety.jaw_count(open);
+            let caps = alloc_slice[a](count, safety.Capsule { ax: 0.0, ay: 0.0, az: 0.0, bx: 0.0, by: 0.0, bz: 0.0, radius: 0.0 });
+            borrow mount as &m in {
+                io.print_int(io, safety.pose_rule(q, open, m, none));
+                if safety.jaw_capsules(q, open, m, caps, 0) != 0 {
+                    io.newline(io);
+                    return 0;
+                }
+            }
+            let tw = safety.tower();
+            var i = 0;
+            while i < count {
+                let c = caps[i];
+                borrow c as &cc in {
+                    putchar(io, ' ');
+                    borrow tw as &w in {
+                        io.print_int(io, bits_of(safety.capsule_clearance(cc, w)));
+                    }
+                    putchar(io, ' ');
+                    io.print_int(io, bits_of(safety.tray_clearance(cc)));
+                }
+                i = i + 1;
+            }
+            io.newline(io);
+            return 0;
+        }
         // `tray <side> <q 5>`: each capsule's clearance from the cart's box, what the differential holds to
         // lex-robot's sampled box distance.
         if token(line, 0, span) && is(line, span[0], span[1], "tray") {
@@ -203,10 +246,10 @@ fn answer[&i, &l](io: &!i Io, line: &l [byte]) -> [io_write] int {
         borrow mount as &m in {
             if absent {
                 let none = alloc_slice[a](0, 0.0);
-                let rule = safety.approve(req, cur, lim, m, none, since_ms, dt_ms, goals, scale, joint);
+                let rule = safety.approve(req, cur, lim, m, none, 0.0, since_ms, dt_ms, goals, scale, joint);
                 report(io, rule, joint[0], goals);
             } else {
-                let rule = safety.approve(req, cur, lim, m, other, since_ms, dt_ms, goals, scale, joint);
+                let rule = safety.approve(req, cur, lim, m, other, 0.0, since_ms, dt_ms, goals, scale, joint);
                 report(io, rule, joint[0], goals);
             }
         }

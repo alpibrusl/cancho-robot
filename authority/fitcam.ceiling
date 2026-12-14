@@ -1,3 +1,4 @@
-# tools/fitcam.cho with src/camfit.cho, src/kinematics.cho, src/so101.cho: standard input (the rows) and output, nothing else.
+# tools/fitcam.cho with src/camfit.cho, src/kinematics.cho, src/so101.cho: standard input (the rows), the command line (--height) and output, nothing else.
+args
 io_read
 io_write
