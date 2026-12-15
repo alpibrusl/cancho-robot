@@ -1,0 +1,7 @@
+# tools/reach_real.cho with the simulator and the safety core: the command line, the two files it is given to read,
+# the heap the rows are kept on, and standard output. No bus, no clock, nothing written but its lines.
+args
+file_read
+fs_read("")
+heap
+io_write

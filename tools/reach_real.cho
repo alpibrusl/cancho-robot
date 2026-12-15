@@ -1,0 +1,481 @@
+edition 9;
+
+import calibration;
+import kinematics;
+import sim;
+import std.buffer;
+import std.io;
+
+// `reach_real` -- the simulator against the real arm on reaches (docs/sim.md, section 8): an episode cancho-os wrote
+// for a plan or a policy's reaches, and the file of its targets. For each target, at the cycle its requests end: how
+// far the real gripper is from it, how far the simulator's is when given the same requests from the episode's first
+// reading, and how far the two are apart.
+//
+//     reach_real <episode> <targets> [--model "25 numbers"]
+//
+// A row of the episode is `<request index> <five degrees asked> cycle <ms> <five ticks read> <rule> ...`; a line of
+// the targets `<index> <cycle> <x> <y> <z> <a number not used>`, micrometres in the arm's frame. The gripper is
+// `kinematics.forward` of a reading, cut to a micrometre. It prints a line a target and a last line
+//
+//     mean real <mm> sim <mm> apart <mm> within_1cm <k> of <n>
+//
+// and ends 0, or 1 if the episode ended before a target's cycle; 2 for arguments or files that are not these.
+// tests/reach_real.py is the same in Python behind `sim_driver`, the second implementation this is held against.
+// The command line, the two files, the heap and standard output, nothing else.
+
+fn say[&i, &t](io: &!i Io, text: &t [byte]) -> [io_write] int {
+    return io.write_all(io, text);
+}
+
+fn refuse[&i](io: &!i Io, why: &static [byte]) -> [io_write] int {
+    say(io, "reach_real: ");
+    say(io, why);
+    say(io, "\n");
+    return 2;
+}
+
+fn bad() -> [] int {
+    return 0 - 99999999999;
+}
+
+// A whole number, possibly negative, at most ten digits; `bad` when it is not one.
+fn whole[&s](s: &s [byte]) -> [] int {
+    var v = 0;
+    var i = 0;
+    var negative = false;
+    if len(s) > 0 && int_of(s[0]) == 45 {
+        negative = true;
+        i = 1;
+    }
+    if i >= len(s) || len(s) - i > 10 {
+        return bad();
+    }
+    while i < len(s) {
+        let d = int_of(s[i]) - 48;
+        if d < 0 || d > 9 {
+            return bad();
+        }
+        v = v * 10 + d;
+        i = i + 1;
+    }
+    if negative {
+        return 0 - v;
+    }
+    return v;
+}
+
+fn blank(c: int) -> [] bool {
+    return c == 32 || c == 9 || c == 13;
+}
+
+// Where the line that begins at `at` ends: its newline, or the text's end.
+fn line_end[&t](text: &t [byte], at: int) -> [] int {
+    var i = at;
+    while i < len(text) && int_of(text[i]) != 10 {
+        i = i + 1;
+    }
+    return i;
+}
+
+// How many words a line has.
+fn words[&l](line: &l [byte]) -> [] int {
+    var n = 0;
+    var i = 0;
+    while i < len(line) {
+        while i < len(line) && blank(int_of(line[i])) {
+            i = i + 1;
+        }
+        if i < len(line) {
+            n = n + 1;
+        }
+        while i < len(line) && !blank(int_of(line[i])) {
+            i = i + 1;
+        }
+    }
+    return n;
+}
+
+// Word `k` of a line (from 0), or an empty slice.
+fn word[&l](line: &l [byte], k: int) -> [] &l [byte] {
+    var seen = 0;
+    var i = 0;
+    while i < len(line) {
+        while i < len(line) && blank(int_of(line[i])) {
+            i = i + 1;
+        }
+        let start = i;
+        while i < len(line) && !blank(int_of(line[i])) {
+            i = i + 1;
+        }
+        if i > start {
+            if seen == k {
+                return line[start..i];
+            }
+            seen = seen + 1;
+        }
+    }
+    return line[0..0];
+}
+
+// A line of the episode that is a cycle's row: more than 13 words, the seventh `cycle`.
+fn is_row[&l](line: &l [byte]) -> [] bool {
+    if words(line) <= 13 {
+        return false;
+    }
+    let w = word(line, 6);
+    return len(w) == 5 && int_of(w[0]) == 99 && int_of(w[1]) == 121 && int_of(w[2]) == 99 && int_of(w[3]) == 108 && int_of(w[4]) == 101;
+}
+
+fn rounded(x: float) -> [] int {
+    if x < 0.0 {
+        return 0 - truncate(0.5 - x);
+    }
+    return truncate(x + 0.5);
+}
+
+fn digits(n: int) -> [] int {
+    var d = 1;
+    var v = n;
+    while v >= 10 {
+        v = v / 10;
+        d = d + 1;
+    }
+    return d;
+}
+
+fn spaces[&i](io: &!i Io, n: int) -> [io_write] int {
+    var k = 0;
+    while k < n {
+        say(io, " ");
+        k = k + 1;
+    }
+    return 0;
+}
+
+// A whole number 0 or more, to the right of `width` places.
+fn padded[&i](io: &!i Io, n: int, width: int) -> [io_write] int {
+    spaces(io, width - digits(n));
+    io.print_int(io, n);
+    return 0;
+}
+
+// A number 0 or more with one digit after the point, to the right of `width` places.
+fn tenths[&i](io: &!i Io, x: float, width: int) -> [io_write] int {
+    let v = rounded(x * 10.0);
+    spaces(io, width - digits(v / 10) - 2);
+    io.print_int(io, v / 10);
+    say(io, ".");
+    io.print_int(io, v % 10);
+    return 0;
+}
+
+// The gripper at a reading of ticks, in metres, cut to a micrometre.
+fn at_ticks[&t, &p, &o](ticks: &t [int], spans: &p [int], out: &!o [float]) -> [] int {
+    region a {
+        let degrees = alloc_slice[a](5, 0.0);
+        let pose = alloc_slice[a](16, 0.0);
+        var j = 0;
+        while j < 5 {
+            degrees[j] = calibration.degrees(ticks[j], spans[j * 2], spans[j * 2 + 1]);
+            j = j + 1;
+        }
+        if kinematics.forward(degrees, pose) != 0 {
+            return 0 - 1;
+        }
+        j = 0;
+        while j < 3 {
+            out[j] = float_of(truncate(pose[3 + 4 * j] * 1000000.0)) / 1000000.0;
+            j = j + 1;
+        }
+    }
+    return 0;
+}
+
+fn apart[&p, &q](p: &p [float], q: &q [float]) -> [] float {
+    let dx = p[0] - q[0];
+    let dy = p[1] - q[1];
+    let dz = p[2] - q[2];
+    return sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+// What the simulator reads at cycle `mark`, begun standing at the episode's first reading and asked rows 0 to
+// `mark`'s requests: a cycle reads before it moves, so that reading is what the requests before it left.
+fn simulated[&r, &m, &p, &o](rows: &r [int], mark: int, model: &m [int], spans: &p [int], read: &!o [int]) -> [] int {
+    region a {
+        let state = alloc_slice[a](sim.state_size(), 0);
+        let request = alloc_slice[a](5, 0.0);
+        let goals = alloc_slice[a](5, 0);
+        let joint = alloc_slice[a](1, 0);
+        if sim.reset(state, rows[5..10], model) != 0 {
+            return 0 - 1;
+        }
+        var k = 0;
+        while k <= mark {
+            var j = 0;
+            while j < 5 {
+                request[j] = float_of(rows[k * 10 + j] * 1000) / 1000.0;
+                j = j + 1;
+            }
+            sim.cycle(state, request, spans, model, read, goals, joint);
+            k = k + 1;
+        }
+    }
+    return 0;
+}
+
+// The rows of the episode into `rows`, ten numbers each (five degrees asked, five ticks read): how many, or -1 for
+// a row with a word that is not a whole number.
+fn rows_of[&e, &r](episode: &e [byte], rows: &!r [int]) -> [] int {
+    var n = 0;
+    var at = 0;
+    while at < len(episode) {
+        let end = line_end(episode, at);
+        let line = episode[at..end];
+        if is_row(line) {
+            if (n + 1) * 10 <= len(rows) {
+                var j = 0;
+                while j < 5 {
+                    let asked = whole(word(line, 1 + j));
+                    let seen = whole(word(line, 8 + j));
+                    if asked == bad() || seen == bad() {
+                        return 0 - 1;
+                    }
+                    rows[n * 10 + j] = asked;
+                    rows[n * 10 + 5 + j] = seen;
+                    j = j + 1;
+                }
+            }
+            n = n + 1;
+        }
+        at = end + 1;
+    }
+    return n;
+}
+
+fn score[&h, &i, &e, &t, &m](heap: &!h Heap, io: &!i Io, episode: &e [byte], targets: &t [byte], model: &m [int]) -> [heap, io_write] int {
+    var none = box_slice(heap, 1, 0);
+    var many = 0;
+    borrow mut none as &!b in {
+        many = rows_of(episode, contents(b));
+    }
+    unbox_slice(heap, none);
+    if many < 1 {
+        return refuse(io, "the episode has no row of a cycle, or a row with a word that is not a whole number");
+    }
+    var status = 0;
+    var kept = box_slice(heap, many * 10, 0);
+    borrow mut kept as &!b in {
+        rows_of(episode, contents(b));
+    }
+    borrow kept as &b in {
+        let rows = contents(b);
+        region a {
+            let spans = alloc_slice[a](10, 0);
+            let read = alloc_slice[a](5, 0);
+            let point = alloc_slice[a](3, 0.0);
+            let real = alloc_slice[a](3, 0.0);
+            let model_at = alloc_slice[a](3, 0.0);
+            let sums = alloc_slice[a](3, 0.0);
+            sim.left_spans(spans);
+            var near = 0;
+            var count = 0;
+            say(io, "target  cycle  real_mm  sim_mm  apart_mm\n");
+            var at = 0;
+            while at < len(targets) && status == 0 {
+                let end = line_end(targets, at);
+                let line = targets[at..end];
+                at = end + 1;
+                if words(line) > 0 {
+                    let index = whole(word(line, 0));
+                    let mark = whole(word(line, 1));
+                    let x = whole(word(line, 2));
+                    let y = whole(word(line, 3));
+                    let z = whole(word(line, 4));
+                    if words(line) != 6 || index == bad() || mark == bad() || mark < 0 || x == bad() || y == bad() || z == bad() || whole(word(line, 5)) == bad() {
+                        status = refuse(io, "a line of the targets is six whole numbers, the cycle 0 or more");
+                    } else if mark >= many {
+                        say(io, "target ");
+                        io.print_int(io, index);
+                        say(io, ": the episode ended before cycle ");
+                        io.print_int(io, mark);
+                        say(io, "\n");
+                        status = 1;
+                    } else {
+                        point[0] = float_of(x) / 1000000.0;
+                        point[1] = float_of(y) / 1000000.0;
+                        point[2] = float_of(z) / 1000000.0;
+                        if simulated(rows, mark, model, spans, read) != 0 || at_ticks(rows[mark * 10 + 5..mark * 10 + 10], spans, real) != 0 || at_ticks(read, spans, model_at) != 0 {
+                            status = refuse(io, "a reading the kinematics or the simulator does not take");
+                        } else {
+                            let r = apart(real, point);
+                            let s = apart(model_at, point);
+                            let d = apart(real, model_at);
+                            sums[0] = sums[0] + r;
+                            sums[1] = sums[1] + s;
+                            sums[2] = sums[2] + d;
+                            count = count + 1;
+                            if r < 0.01 {
+                                near = near + 1;
+                            }
+                            padded(io, index, 6);
+                            say(io, " ");
+                            padded(io, mark, 6);
+                            say(io, " ");
+                            tenths(io, r * 1000.0, 8);
+                            say(io, " ");
+                            tenths(io, s * 1000.0, 7);
+                            say(io, " ");
+                            tenths(io, d * 1000.0, 9);
+                            say(io, "\n");
+                        }
+                    }
+                }
+            }
+            if status == 0 && count == 0 {
+                status = refuse(io, "the targets file has no target");
+            }
+            if status == 0 {
+                say(io, "mean real ");
+                tenths(io, sums[0] / float_of(count) * 1000.0, 0);
+                say(io, " sim ");
+                tenths(io, sums[1] / float_of(count) * 1000.0, 0);
+                say(io, " apart ");
+                tenths(io, sums[2] / float_of(count) * 1000.0, 0);
+                say(io, " within_1cm ");
+                io.print_int(io, near);
+                say(io, " of ");
+                io.print_int(io, count);
+                say(io, "\n");
+            }
+        }
+    }
+    unbox_slice(heap, kept);
+    return status;
+}
+
+// All of a file: its bytes and 0, or nothing and 1.
+fn read_file[&h, &f, &p](heap: &!h Heap, fs: &f Fs(""), path: &p [byte]) -> [heap, fs_read(""), file_read] (buffer.Buffer, int) {
+    var out = buffer.empty(heap, 4096);
+    var trouble = 0;
+    match open_read(fs, path) {
+        Opened::Failed(reason) => {
+            trouble = 1;
+        }
+        Opened::Ok(opened) => {
+            var file = opened;
+            var chunk = buffer.empty(heap, 65536);
+            borrow mut file as &!handle in {
+                var going = true;
+                while going {
+                    var got = 0;
+                    borrow mut chunk as &!c in {
+                        match file_read(handle, buffer.room(c)) {
+                            Read::Got(n) => {
+                                got = n;
+                                buffer.filled(c, n);
+                            }
+                            Read::End => {
+                                going = false;
+                            }
+                            Read::Failed(reason) => {
+                                going = false;
+                                trouble = 1;
+                            }
+                        }
+                    }
+                    if got > 0 {
+                        borrow chunk as &c in {
+                            out = buffer.append(heap, out, buffer.bytes(c));
+                        }
+                        borrow mut chunk as &!c in {
+                            buffer.clear(c);
+                        }
+                    }
+                }
+            }
+            buffer.drop(heap, chunk);
+            file_close(file);
+        }
+    }
+    return (out, trouble);
+}
+
+fn same[&a](text: &a [byte], want: &static [byte]) -> [] bool {
+    if len(text) != len(want) {
+        return false;
+    }
+    var i = 0;
+    while i < len(want) {
+        if int_of(text[i]) != int_of(want[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn run[&h, &i, &g, &f](heap: &!h Heap, io: &!i Io, args: &g Args, fs: &f Fs("")) -> [heap, io_write, args, fs_read(""), file_read] int {
+    let given = arg_count(args) == 5 && same(arg(args, 3), "--model");
+    if arg_count(args) != 3 && !given {
+        say(io, "usage: reach_real <episode> <targets> [--model \"25 numbers\"]\n");
+        return 2;
+    }
+    var status = 0;
+    region a {
+        let model = alloc_slice[a](25, 0);
+        sim.left_model(model);
+        if given {
+            let text = arg(args, 4);
+            var k = 0;
+            while k < 25 {
+                model[k] = whole(word(text, k));
+                k = k + 1;
+            }
+            if words(text) != 25 || !sim.model_ok(model) {
+                status = refuse(io, "--model is 25 whole numbers that are a model (sim.model_ok)");
+            }
+        }
+        if status == 0 {
+            let (episode, e_failed) = read_file(heap, fs, arg(args, 1));
+            let (targets, t_failed) = read_file(heap, fs, arg(args, 2));
+            if e_failed != 0 || t_failed != 0 {
+                status = refuse(io, "the episode or the targets cannot be read");
+            } else {
+                borrow episode as &e in {
+                    borrow targets as &t in {
+                        status = score(heap, io, buffer.bytes(e), buffer.bytes(t), model);
+                    }
+                }
+            }
+            buffer.drop(heap, episode);
+            buffer.drop(heap, targets);
+        }
+    }
+    return status;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(tty);
+    release(ffi);
+    release(net);
+    release(signals);
+    release(exec);
+    release(clock);
+    var status = 0;
+    borrow args as &g in {
+        borrow fs as &f in {
+            borrow mut heap as &!h in {
+                borrow mut io as &!i in {
+                    status = run(h, i, g, f);
+                    flush_out(i);
+                }
+            }
+        }
+    }
+    release(args);
+    release(fs);
+    release(heap);
+    release(io);
+    return status;
+}
