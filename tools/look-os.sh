@@ -11,7 +11,9 @@
 #   asked   a place halved (rounded down), <least> a quarter (rounded up, 1 at least); a colour's bounds as they are
 #   said    the count four times; the centre twice and half a pixel more (pixel i there is pixels 2i and 2i+1 here);
 #           a least bound twice, a most bound twice and one more
-# A colour's bounds found on YUYV may not be right for the board's MJPEG: FIRST and SHADE are steer.sh's to set.
+# steer.sh's own FIRST and SHADE, found on YUYV, held on the board's MJPEG: on 2026-12-15, in daylight, all 40 looks of
+# a way down to a bottle's cap found the mark (cancho-os docs/gripper.md, section 15). With the gripper at rest its camera
+# looks at the ceiling, which in daylight is inside both boxes: that is no look at a mark.
 #
 # It prints `spot ...` or `none <count>` and exits 0; when the board said neither (no camera at that place, a picture
 # refused) it prints nothing and exits 1, which steer.sh takes as the camera not heard, never as the mark lost.

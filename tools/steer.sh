@@ -27,6 +27,8 @@
 # was expected, the mark is taken to be where it is expected and the stages left are walked by the arm's own geometry.
 # Near the cap the jaws shade the mark, and by then the looks from farther up have placed it (2026-12-14, evening: lost 7 mm
 # up, the cap between the jaws). The stage's line says `not seen`, and the last line how many stages went so.
+# Under one lamp alone the gripper's shadow took the mark from 15 mm up (2026-12-15): that is a stop unless BLIND=15000
+# is given, which has run on the simulated arm only.
 #
 # Every look is kept in build/steer.looks as spot said it (the count of pixels and their box, no picture), a line
 # `stage <which>` before each stage's: what a stop is looked into with.
