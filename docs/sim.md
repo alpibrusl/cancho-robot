@@ -151,11 +151,15 @@ seed's target there and an even seed's as before, to the byte. Stage 0's environ
 
 ## 8. Against the real arm on reaches, and the loop
 
-`tests/reach_real.py build/sim_driver <episode> <targets>` takes a reach episode and its targets (cancho-rl's
-`scripts/c1_reach_plan.py` makes the plan from a policy's simulated requests, open loop, and writes both) and says, at
-the cycle each target's requests end, how far the real gripper is from it, how far the simulator's is with the same
-plan, and how far the two are apart. `sim_driver where` and `solve` are the forward and inverse kinematics it and the
-plan maker ask.
+`reach_real <episode> <targets> [--model M]` (`tools/reach_real.cho`) takes a reach episode and its targets and says,
+at the cycle each target's requests end, how far the real gripper is from it, how far the simulator's is given the
+same requests from the episode's first reading, and how far the two are apart. It calls the simulator and the
+kinematics in its own process. Since 2026-12-15 it is the scorer cancho-os's training round uses; before that the
+round ran `tests/reach_real.py`, the same in Python behind `sim_driver` (`where` and `solve` are the kinematics it and
+cancho-rl's plan maker ask). The Python stays as the second implementation: `tests/reach_real_check.py` (seven checks,
+in CI) holds the two byte for byte on twelve made-up episodes with two models, and on 48 episodes kept from the real
+arm with three models the two outputs were equal, 144 of 144. Twenty faults put in the tool one at a time: nineteen
+caught, and the one left (a file that cannot be read) is refused a line later as an episode without rows.
 
 On 2026-12-09, 14 runs of six targets each on the real left arm, never refused. Stage 0's model put the simulated
 gripper 5.7 mm from the real one on runs it had not seen. Fitted again with two of those runs added (`build/fit` of
