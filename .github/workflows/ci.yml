@@ -260,6 +260,9 @@ jobs:
           test "$(grep -c '^ok' /tmp/eye.txt)" = 27
           python3 tests/steer_sim.py | tee /tmp/steer.txt
           test "$(grep -c '^ok' /tmp/steer.txt)" = 31
+          # steer.sh's look asked of cancho-os itself (tools/look-os.sh): what it types and what it makes of the answer, seven checks
+          python3 tests/look_os_check.py build/spot | tee /tmp/lookos.txt
+          test "$(grep -c '^ok' /tmp/lookos.txt)" = 7
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/eye.ceiling tools/eye.cho src/handeye.cho src/camfit.cho src/kinematics.cho src/so101.cho
 
       - name: Build `reach`, the first task's baselines, and hold it to its ceiling (arguments, the console, the heap)

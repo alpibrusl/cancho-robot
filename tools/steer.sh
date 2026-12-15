@@ -4,6 +4,7 @@
 #
 #   SAY='<types its one argument at the board's console, prints what came back>' \
 #   LOOK='<runs spot on one picture of the gripper's camera, with the arguments it is given after the size>' \
+#         (tools/look.sh through Linux; tools/look-os.sh when the camera is on the board that runs cancho-os) \
 #   tools/steer.sh <taught> <the five whole degrees the arm was last asked for>
 #
 #   FIRST   spot's box and least for the first look, over the whole picture (default the blue sticker in the light)
