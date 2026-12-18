@@ -314,6 +314,8 @@ def main():
         check("a pick, the last stages without the camera", code == 1 and jaws == ["open"] and "without the camera" in out.splitlines()[-1], "exit %d, jaws %s, %r" % (code, jaws, out.splitlines()[-1][:70]))
         code, out, s, jaws = pick(-20, env=dict(WITHIN="0"))
         check("a pick, the last look off", code == 1 and jaws == ["open"] and "more than 0 pixels" in out.splitlines()[-1], "exit %d, jaws %s, %r" % (code, jaws, out.splitlines()[-1][:70]))
+        code, out, s, jaws = pick(-20, silent=[0, 10**6])
+        check("a pick, the camera not answering", code == 1 and jaws == [] and s.get("steps", 0) == 0 and "nothing moved" in out.splitlines()[-1], "exit %d, jaws %s, %d steps, %r" % (code, jaws, s.get("steps", 0), out.splitlines()[-1][:70]))
         code, out, s, jaws = pick(-20, empty=1)
         check("a pick of nothing", code == 1 and jaws == ["open", "close"] and "did not say they hold" in out.splitlines()[-1] and s["steps"] == s["jaws"][1][2], "exit %d, jaws %s, %d steps after the close" % (code, jaws, s["steps"] - s["jaws"][-1][2]))
         code, out, s, jaws = pick(-20, mute="close")

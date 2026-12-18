@@ -87,6 +87,11 @@ if [ "${YES:-}" != yes ]; then
   read -r yes
   [ "$yes" = yes ] || { echo "pick.sh: nothing moved"; exit 1; }
 fi
+# Before the first step, one look: a camera that does not answer the question steer.sh will ask (a kernel with no `spot`,
+# 2026-12-18) is found here, at rest, and not over the thing with the torque on. What the look sees does not matter.
+# shellcheck disable=SC2086
+heard=$($LOOK ${FIRST:-60 235 140 235 10 90 200} < /dev/null) || heard=""
+[ -n "$heard" ] || { echo "pick.sh: the camera did not answer a look: nothing moved"; exit 1; }
 YES=yes sh tools/walk.sh "$HOVER" || stop "on the walk to over the thing"
 said=$(jaws open)
 echo "$said" | grep -q '^gripper open: there' || stop "the jaws did not open (${said:-no answer}). The arm holds over the thing"
