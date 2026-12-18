@@ -248,7 +248,7 @@ jobs:
           test "$(grep -c '^ok' /tmp/poses.txt)" = 12
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/poses.ceiling tools/poses.cho src/safety.cho src/kinematics.cho src/so101.cho
 
-      - name: reaching a seen point, aim and miss against numpy (cancho-os docs/camera-reach.md, C3; six and five checks) and their ceilings
+      - name: reaching a seen point, aim and miss against numpy (cancho-os docs/camera-reach.md, C3; six and five checks), cross, a place from two pictures (nine), and their ceilings
         working-directory: robot
         run: |
           ../cancho/target/release/cancho build --std tools/aim.cho src/ray.cho -o build/aim
@@ -259,6 +259,10 @@ jobs:
           python3 tests/miss_check.py build/miss | tee /tmp/miss.txt
           test "$(grep -c '^ok' /tmp/miss.txt)" = 5
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/miss.ceiling tools/miss.cho src/ray.cho src/kinematics.cho src/so101.cho
+          ../cancho/target/release/cancho build --std tools/cross.cho src/cross.cho src/ray.cho src/kinematics.cho src/so101.cho -o build/cross
+          python3 tests/cross_check.py build/cross | tee /tmp/cross.txt
+          test "$(grep -c '^ok' /tmp/cross.txt)" = 9
+          python3 tests/authority_check.py ../cancho/target/release/cancho authority/cross.ceiling tools/cross.cho src/cross.cho src/ray.cho src/kinematics.cho src/so101.cho
 
       - name: eye, the camera on the gripper, against numpy and scipy (cancho-os docs/gripper.md, section 12; twenty-seven checks), its scripts on a simulated arm (thirty-one) and its ceiling
         working-directory: robot

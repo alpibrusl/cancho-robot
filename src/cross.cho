@@ -1,0 +1,169 @@
+edition 7;
+
+module cross;
+
+import kinematics;
+import ray;
+
+// `cross` -- where a thing is, from the pixels two or more pictures show it at. One picture gives a ray, not a place:
+// the place is the point nearest to every ray, and how far the rays pass from it says how far to believe it. Pure.
+//
+// A camera is a 3 x 4 projection as `ray` takes it. A still camera's is in the arm's base frame (fitcam's). The
+// camera on the gripper has one in the frame of `gripper_frame_link` (eye fit's): `held` makes the base frame's from
+// it and the five angles the arm had when the picture was taken.
+
+pub fn ok() -> [] int {
+    return 0;
+}
+
+pub fn alike() -> [] int {
+    return -1;
+}
+
+pub fn behind() -> [] int {
+    return -2;
+}
+
+pub fn singular() -> [] int {
+    return -3;
+}
+
+pub fn most() -> [] int {
+    return 8;
+}
+
+// The square of the sine of the least angle two of the rays must make: 5 degrees. Under it a pixel of error in a
+// picture moves the point by more than ten times what it moves it across the ray.
+fn least_sine2() -> [] float {
+    return 0.00759612349389597;
+}
+
+// The projection in the base frame, into pb[0..12], of a camera fixed to the gripper whose projection in the gripper's
+// frame is pg, the arm at five `angles` (degrees). 0, or -1 if kinematics refuses the angles.
+pub fn held[&p, &d, &b](pg: &p [float], angles: &d [float], pb: &!b [float]) -> [] int {
+    var status = 0;
+    region a {
+        let pose = alloc_slice[a](16, 0.0);
+        if kinematics.forward(angles, pose) != 0 {
+            status = -1;
+        } else {
+            var i = 0;
+            while i < 3 {
+                var last = pg[i * 4 + 3];
+                var j = 0;
+                while j < 3 {
+                    // R' is R turned over: its row k, column j is the pose's row j, column k; the last column is -R' t
+                    pb[i * 4 + j] = pg[i * 4] * pose[j * 4] + pg[i * 4 + 1] * pose[j * 4 + 1] + pg[i * 4 + 2] * pose[j * 4 + 2];
+                    last = last - pb[i * 4 + j] * pose[j * 4 + 3];
+                    j = j + 1;
+                }
+                pb[i * 4 + 3] = last;
+                i = i + 1;
+            }
+        }
+    }
+    return status;
+}
+
+// The point nearest to the `n` rays of `views` (each 14 numbers: a projection, then the pixel's u and v), into
+// at[0..3] (metres), and into at[3] the farthest any ray passes from it. ok(); alike() if n is under 2, over most(), or
+// no two rays are 5 degrees apart; behind() if the point is behind one of the cameras; singular() if a projection is
+// no camera.
+pub fn point[&v, &a](views: &v [float], n: int, at: &!a [float]) -> [] int {
+    if n < 2 || n > most() {
+        return alike();
+    }
+    var status = ok();
+    region r {
+        let lines = alloc_slice[r](most() * 6, 0.0);
+        let p = alloc_slice[r](12, 0.0);
+        let one = alloc_slice[r](6, 0.0);
+        let m = alloc_slice[r](9, 0.0);
+        let b = alloc_slice[r](3, 0.0);
+        var i = 0;
+        while i < n && status == ok() {
+            var k = 0;
+            while k < 12 {
+                p[k] = views[i * 14 + k];
+                k = k + 1;
+            }
+            if ray.through(p, views[i * 14 + 12], views[i * 14 + 13], one) != ray.ok() {
+                status = singular();
+            }
+            k = 0;
+            while k < 6 {
+                lines[i * 6 + k] = one[k];
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+        if status == ok() {
+            var widest = 0.0;
+            i = 0;
+            while i < n {
+                var j = i + 1;
+                while j < n {
+                    let cx = lines[i * 6 + 4] * lines[j * 6 + 5] - lines[i * 6 + 5] * lines[j * 6 + 4];
+                    let cy = lines[i * 6 + 5] * lines[j * 6 + 3] - lines[i * 6 + 3] * lines[j * 6 + 5];
+                    let cz = lines[i * 6 + 3] * lines[j * 6 + 4] - lines[i * 6 + 4] * lines[j * 6 + 3];
+                    let s2 = cx * cx + cy * cy + cz * cz;
+                    if s2 > widest {
+                        widest = s2;
+                    }
+                    j = j + 1;
+                }
+                i = i + 1;
+            }
+            if widest < least_sine2() {
+                status = alike();
+            }
+        }
+        if status == ok() {
+            // the sum over the rays of (I - d d') X = (I - d d') c
+            i = 0;
+            while i < n {
+                var row = 0;
+                while row < 3 {
+                    var col = 0;
+                    while col < 3 {
+                        var e = 0.0 - lines[i * 6 + 3 + row] * lines[i * 6 + 3 + col];
+                        if row == col {
+                            e = e + 1.0;
+                        }
+                        m[row * 3 + col] = m[row * 3 + col] + e;
+                        b[row] = b[row] + e * lines[i * 6 + col];
+                        col = col + 1;
+                    }
+                    row = row + 1;
+                }
+                i = i + 1;
+            }
+            let det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+            if det <= 0.0 {
+                status = alike();
+            } else {
+                at[0] = ((m[4] * m[8] - m[5] * m[7]) * b[0] + (m[2] * m[7] - m[1] * m[8]) * b[1] + (m[1] * m[5] - m[2] * m[4]) * b[2]) / det;
+                at[1] = ((m[5] * m[6] - m[3] * m[8]) * b[0] + (m[0] * m[8] - m[2] * m[6]) * b[1] + (m[2] * m[3] - m[0] * m[5]) * b[2]) / det;
+                at[2] = ((m[3] * m[7] - m[4] * m[6]) * b[0] + (m[1] * m[6] - m[0] * m[7]) * b[1] + (m[0] * m[4] - m[1] * m[3]) * b[2]) / det;
+                var gap2 = 0.0;
+                i = 0;
+                while i < n {
+                    let wx = at[0] - lines[i * 6];
+                    let wy = at[1] - lines[i * 6 + 1];
+                    let wz = at[2] - lines[i * 6 + 2];
+                    let along = wx * lines[i * 6 + 3] + wy * lines[i * 6 + 4] + wz * lines[i * 6 + 5];
+                    if along <= 0.0 {
+                        status = behind();
+                    }
+                    let off2 = wx * wx + wy * wy + wz * wz - along * along;
+                    if off2 > gap2 {
+                        gap2 = off2;
+                    }
+                    i = i + 1;
+                }
+                at[3] = sqrt(gap2);
+            }
+        }
+    }
+    return status;
+}
