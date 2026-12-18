@@ -257,6 +257,17 @@ def main():
         open(jump, "w").write("4 -101 96 -95 8\n0 -101 96 -95 8\n-3 -101 96 -90 8\n")
         code, out, s = go([jump], pose=[3.6, -100.8, 95.9, -94.9, 7.6], asked=REST)
         check("a walk with a jump in it", code == 2 and "5 degrees" in out and s.get("steps", 0) == 0, "exit %d, %r" % (code, out[-70:]))
+
+        # taught/home.walk: from round the cap, the jaws open, up off it and to rest; it is no way from the hover.
+        home = os.path.join(here, "..", "taught", "home.walk")
+        steps = len(open(home).read().split("\n")) - 2
+        code, out, s = go([home], pose=[1.7, -27.9, 50.3, 82.0, 0.3], asked=[2, -28, 50, 82, 0])
+        check("the walk home", code == 0 and out.startswith("walked: %d steps" % steps) and s["asked"] == REST and s["steps"] == steps and steps == 85, "exit %d, %r" % (code, out[-40:]))
+        rows = [[int(v) for v in line.split()] for line in open(home).read().split("\n") if line]
+        tops = [forward(r)[2, 3] for r in rows[:4]]
+        check("the walk home begins upwards", all(b > a for a, b in zip(tops, tops[1:])) and (tops[3] - tops[0]) * 1000 > 15, "the gripper's point %s mm up over the first three steps" % np.round([(t - tops[0]) * 1000 for t in tops], 1).tolist())
+        code, out, s = go([home], pose=[-3.2, -47.2, 47.2, 99.6, 8.3], asked=HOVER)
+        check("the walk home from the hover", code == 1 and "nothing moved" in out and s.get("steps", 0) == 0, "exit %d, %d steps, %r" % (code, s.get("steps", 0), out[-60:]))
     sys.exit(failures)
 
 

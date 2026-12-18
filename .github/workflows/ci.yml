@@ -260,14 +260,14 @@ jobs:
           test "$(grep -c '^ok' /tmp/miss.txt)" = 5
           python3 tests/authority_check.py ../cancho/target/release/cancho authority/miss.ceiling tools/miss.cho src/ray.cho src/kinematics.cho src/so101.cho
 
-      - name: eye, the camera on the gripper, against numpy and scipy (cancho-os docs/gripper.md, section 12; twenty-seven checks), its scripts on a simulated arm (thirty-one) and its ceiling
+      - name: eye, the camera on the gripper, against numpy and scipy (cancho-os docs/gripper.md, section 12; twenty-seven checks), its scripts on a simulated arm (thirty-four) and its ceiling
         working-directory: robot
         run: |
           ../cancho/target/release/cancho build --std tools/eye.cho src/handeye.cho src/camfit.cho src/kinematics.cho src/so101.cho -o build/eye
           python3 tests/eye_check.py build/eye | tee /tmp/eye.txt
           test "$(grep -c '^ok' /tmp/eye.txt)" = 27
           python3 tests/steer_sim.py | tee /tmp/steer.txt
-          test "$(grep -c '^ok' /tmp/steer.txt)" = 31
+          test "$(grep -c '^ok' /tmp/steer.txt)" = 34
           # steer.sh's look asked of cancho-os itself (tools/look-os.sh): what it types and what it makes of the answer, seven checks
           python3 tests/look_os_check.py build/spot | tee /tmp/lookos.txt
           test "$(grep -c '^ok' /tmp/lookos.txt)" = 7
