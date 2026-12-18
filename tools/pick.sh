@@ -12,6 +12,9 @@
 #   SLOW   what types the lines that take long, the jaws' (default SAY)
 #   WITHIN how far the last look may be from where the mark was expected, pixels, for the jaws to be closed (default 12)
 #   HIGH   how far above the height it was taken at a thing may be let go, micrometres (default 3000)
+#   FIRST  spot's box and least for the looks from over the thing, as steer.sh's (default the blue sticker in the light)
+#   WIDE   how wide or tall the mark may be from over the thing, pixels (default 80; the sticker is about 30)
+#   TRIES  how many looks it may take to find the mark steady (default 12)
 #   YES    `yes`, and it does not ask
 #
 # Nobody looks from the side before the jaws close: that look is this script's, and it is narrower than a person's.
@@ -38,6 +41,7 @@ cd "$(dirname "$0")/.."
 [ -n "${SAY:-}" ] && [ -n "${LOOK:-}" ] || { echo "pick.sh: SAY and LOOK must be set" >&2; exit 2; }
 taught=$1; turn=$2
 UP=${UP:-30000}; HOVER=${HOVER:-taught/hover.walk}; SLOW=${SLOW:-$SAY}; WITHIN=${WITHIN:-12}; HIGH=${HIGH:-3000}
+FIRST=${FIRST:-60 235 140 235 10 90 200}; WIDE=${WIDE:-80}; TRIES=${TRIES:-12}
 [ -s "$HOVER" ] || { echo "pick.sh: no walk at $HOVER" >&2; exit 2; }
 mkdir -p build
 WALK=build/pick.lift
@@ -90,9 +94,40 @@ fi
 # Before the first step, one look: a camera that does not answer the question steer.sh will ask (a kernel with no `spot`,
 # 2026-12-18) is found here, at rest, and not over the thing with the torque on. What the look sees does not matter.
 # shellcheck disable=SC2086
-heard=$($LOOK ${FIRST:-60 235 140 235 10 90 200} < /dev/null) || heard=""
+heard=$($LOOK $FIRST < /dev/null) || heard=""
 [ -n "$heard" ] || { echo "pick.sh: the camera did not answer a look: nothing moved"; exit 1; }
 YES=yes sh tools/walk.sh "$HOVER" || stop "on the walk to over the thing"
+# Over the thing, before the jaws open: the mark must be one thing and stay where it is. A camera that has just been
+# turned from the ceiling to the table takes a minute to settle its colours, and in a poor light what passes for the
+# mark's colour is a scatter over half the picture (2026-12-18, three tries). So: three looks one after the other that
+# each find a mark no wider or taller than WIDE and within 6 pixels of the look before, in TRIES looks at most. Without
+# them nothing was begun: the arm walks back to rest and the torque goes off, and nobody has to come for it.
+steady() {
+  n=0; tries=0; px=""; py=""; last=""
+  while [ "$tries" -lt "$TRIES" ]; do
+    tries=$((tries + 1))
+    # shellcheck disable=SC2086
+    last=$($LOOK $FIRST < /dev/null) || last=""
+    # shellcheck disable=SC2086
+    set -- $last
+    if [ "${1:-}" = spot ] && [ $# = 8 ] && [ $(($6 - $5)) -le "$WIDE" ] && [ $(($8 - $7)) -le "$WIDE" ]; then
+      if [ -n "$px" ] && [ $(($3 - px)) -le 6000 ] && [ $((px - $3)) -le 6000 ] && [ $(($4 - py)) -le 6000 ] && [ $((py - $4)) -le 6000 ]; then n=$((n + 1)); else n=1; fi
+      px=$3; py=$4
+    else
+      n=0; px=""
+    fi
+    [ "$n" -ge 3 ] && return 0
+  done
+  return 1
+}
+if ! steady; then
+  echo "pick.sh: no steady mark over the thing in $TRIES looks (the last said: ${last:-nothing}): not enough light on it, or it is not there"
+  YES=yes sh tools/walk.sh back "$HOVER" || stop "on the way back to rest"
+  $SAY "gripper rest" < /dev/null | tr -d '\r' | grep -q '^torque off' || stop "at rest, but the gripper's torque was not turned off"
+  $SAY "arm rest" < /dev/null | tr -d '\r' | grep -q '^torque off' || stop "at rest, but the arm's torque was not turned off"
+  echo "pick.sh: nothing was begun: the arm at rest, the torque off"
+  exit 1
+fi
 said=$(jaws open)
 echo "$said" | grep -q '^gripper open: there' || stop "the jaws did not open (${said:-no answer}). The arm holds over the thing"
 # shellcheck disable=SC2046

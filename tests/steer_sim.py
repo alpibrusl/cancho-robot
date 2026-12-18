@@ -109,6 +109,8 @@ def look(path, words):
     shaded = forward(s["pose"])[2, 3] < s.get("low", -1.0)  # the jaws' shade: no mark once the gripper is this low
     if shaded or s.get("steps", 0) >= s.get("lost", 10**6) or not (part[0] <= at[0] <= part[1] and part[2] <= at[1] <= part[3]):
         print("none 3")
+    elif s["looks"] <= s.get("scatter", 0):  # the camera not settled, or a poor light: the colour all over, its middle elsewhere
+        print("spot 900 %d %d 92 445 120 479" % (round((at[0] - 135) * 1000), round((at[1] + 150) * 1000)))
     else:
         print("spot 500 %d %d 0 0 0 0" % (round(at[0] * 1000), round(at[1] * 1000)))
 
@@ -316,6 +318,12 @@ def main():
         check("a pick, the last look off", code == 1 and jaws == ["open"] and "more than 0 pixels" in out.splitlines()[-1], "exit %d, jaws %s, %r" % (code, jaws, out.splitlines()[-1][:70]))
         code, out, s, jaws = pick(-20, silent=[0, 10**6])
         check("a pick, the camera not answering", code == 1 and jaws == [] and s.get("steps", 0) == 0 and "nothing moved" in out.splitlines()[-1], "exit %d, jaws %s, %d steps, %r" % (code, jaws, s.get("steps", 0), out.splitlines()[-1][:70]))
+        code, out, s, jaws = pick(-20, scatter=6)
+        check("a pick, the camera settling", code == 0 and jaws == ["open", "close", "open", "close"] and near_rest(s), "exit %d, jaws %s, %d looks, %r" % (code, jaws, s["looks"], out.splitlines()[-1][:60]))
+        code, out, s, jaws = pick(-20, scatter=10**6)
+        check("a pick, no steady mark", code == 1 and jaws == [] and near_rest(s) and s.get("off") and "nothing was begun" in out.splitlines()[-1], "exit %d, jaws %s, %d steps, %r" % (code, jaws, s.get("steps", 0), out.splitlines()[-1][:60]))
+        code, out, s, jaws = pick(-20, lost=0)
+        check("a pick in the dark", code == 1 and jaws == [] and near_rest(s) and s.get("off") and "nothing was begun" in out.splitlines()[-1], "exit %d, jaws %s, %d steps, %r" % (code, jaws, s.get("steps", 0), out.splitlines()[-1][:60]))
         code, out, s, jaws = pick(-20, empty=1)
         check("a pick of nothing", code == 1 and jaws == ["open", "close"] and "did not say they hold" in out.splitlines()[-1] and s["steps"] == s["jaws"][1][2], "exit %d, jaws %s, %d steps after the close" % (code, jaws, s["steps"] - s["jaws"][-1][2]))
         code, out, s, jaws = pick(-20, mute="close")
