@@ -9,7 +9,8 @@
 #
 # <walk> has a pose a line, five whole degrees: the first is where the arm must be, the others are asked for in turn.
 # `back` walks it from its last line to its first. taught/hover.walk is this robot's left arm from rest to over the
-# speaker.
+# speaker. taught/home.walk is its way from round the bottle's cap, the jaws open, to rest: up off the cap first, then
+# to the hover and back (walked 2026-12-15 and 2026-12-18).
 #
 # Nothing is asked of the arm when a line is not five whole numbers, when two lines are more than 4 degrees apart at a
 # joint, when the arm's angles are not read, or when a joint is more than NEAR from the first pose: a walk begun from

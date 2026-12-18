@@ -62,6 +62,24 @@ def say(path, text):
             for i, v in enumerate(s["pose"]):
                 print("joint %d: %d mdeg, its range 1 to 2" % (i + 1, round(v * 1000)))
             print("gripper at x %d y %d z %d um" % tuple(np.round(forward(s["pose"])[:3, 3] * 1e6)))
+    elif words[:2] == ["arm", "rest"]:
+        s["off"] = s.get("off", []) + ["arm"]
+        print("torque off on servos 1 to 5")
+    elif words[0] == "gripper" and len(words) == 2:
+        # the jaws: each line kept with the pose it was typed at; a close near the table holds unless told there is nothing
+        if words[1] == "rest":
+            s["off"] = s.get("off", []) + ["gripper"]
+            print("torque off on servo 6")
+        elif s.get("mute") == words[1]:
+            print("the gripper did not answer")
+        else:
+            s["jaws"] = s.get("jaws", []) + [[words[1], s["pose"], s.get("steps", 0)]]
+            if words[1] == "open":
+                print("gripper open: there, at 49 % (2761 ticks), load 2.8 %; at most 43 ticks behind, load 11.2 %")
+            elif forward(s["pose"])[2, 3] < 0.06 and not s.get("empty"):
+                print("gripper close: holding at 4 % (2136 ticks), load 13.2 %; at most 58 ticks behind, load 17.6 %")
+            else:
+                print("gripper close: empty, shut at 0 % (2072 ticks), load 2.4 %; at most 41 ticks behind, load 10.8 %")
     elif words[:2] == ["arm", "step"]:
         to = [float(w) for w in words[2:]]
         s["steps"] = s.get("steps", 0) + 1
@@ -91,6 +109,8 @@ def look(path, words):
     shaded = forward(s["pose"])[2, 3] < s.get("low", -1.0)  # the jaws' shade: no mark once the gripper is this low
     if shaded or s.get("steps", 0) >= s.get("lost", 10**6) or not (part[0] <= at[0] <= part[1] and part[2] <= at[1] <= part[3]):
         print("none 3")
+    elif s["looks"] <= s.get("scatter", 0):  # the camera not settled, or a poor light: the colour all over, its middle elsewhere
+        print("spot 900 %d %d 92 445 120 479" % (round((at[0] - 135) * 1000), round((at[1] + 150) * 1000)))
     else:
         print("spot 500 %d %d 0 0 0 0" % (round(at[0] * 1000), round(at[1] * 1000)))
 
@@ -257,6 +277,65 @@ def main():
         open(jump, "w").write("4 -101 96 -95 8\n0 -101 96 -95 8\n-3 -101 96 -90 8\n")
         code, out, s = go([jump], pose=[3.6, -100.8, 95.9, -94.9, 7.6], asked=REST)
         check("a walk with a jump in it", code == 2 and "5 degrees" in out and s.get("steps", 0) == 0, "exit %d, %r" % (code, out[-70:]))
+
+        # taught/home.walk: from round the cap, the jaws open, up off it and to rest; it is no way from the hover.
+        home = os.path.join(here, "..", "taught", "home.walk")
+        steps = len(open(home).read().split("\n")) - 2
+        code, out, s = go([home], pose=[1.7, -27.9, 50.3, 82.0, 0.3], asked=[2, -28, 50, 82, 0])
+        check("the walk home", code == 0 and out.startswith("walked: %d steps" % steps) and s["asked"] == REST and s["steps"] == steps and steps == 85, "exit %d, %r" % (code, out[-40:]))
+        rows = [[int(v) for v in line.split()] for line in open(home).read().split("\n") if line]
+        tops = [forward(r)[2, 3] for r in rows[:4]]
+        check("the walk home begins upwards", all(b > a for a, b in zip(tops, tops[1:])) and (tops[3] - tops[0]) * 1000 > 15, "the gripper's point %s mm up over the first three steps" % np.round([(t - tops[0]) * 1000 for t in tops], 1).tolist())
+        code, out, s = go([home], pose=[-3.2, -47.2, 47.2, 99.6, 8.3], asked=HOVER)
+        check("the walk home from the hover", code == 1 and "nothing moved" in out and s.get("steps", 0) == 0, "exit %d, %d steps, %r" % (code, s.get("steps", 0), out[-60:]))
+
+        # pick.sh: the whole of it on one word. The jaws' lines are kept with the pose each was typed at.
+        def pick(turn, env=None, **state):
+            path = os.path.join(tmp, "state.json")
+            json.dump(dict(dict(pose=[3.6, -100.8, 95.9, -94.9, 7.6], asked=REST, cap=list(cap)), **state), open(path, "w"))
+            me = "%s %s" % (sys.executable, os.path.abspath(__file__))
+            e = dict(os.environ, SAY=os.path.join(tmp, "say.sh"), LOOK="%s look %s" % (me, path), YES="yes", WAIT="0", **(env or {}))
+            done = subprocess.run(["sh", os.path.join(here, "..", "tools", "pick.sh"), taught, str(turn)], env=e, capture_output=True, text=True, timeout=900)
+            s = json.load(open(path))
+            return done.returncode, (done.stdout + done.stderr).strip(), s, [j[0] for j in s.get("jaws", [])]
+
+        def near_rest(s):
+            return max(abs(a - b) for a, b in zip(s["pose"], REST)) < 1.0 and s["asked"] == REST and s.get("off") == ["gripper", "arm"]
+
+        code, out, s, jaws = pick(-20)
+        closed = (in_gripper(truly(s["jaws"][1][1]), cap) - held) * 1000 if len(jaws) > 1 else np.array([99.0])
+        turned = s["jaws"][2][1][0] - s["jaws"][1][1][0] if len(jaws) > 2 else 0
+        check("a pick and a carry", code == 0 and out.splitlines()[-1].startswith("picked: set down -20 degrees") and jaws == ["open", "close", "open", "close"] and np.abs(closed).max() < 2.5 and abs(turned + 20) < 0.1 and near_rest(s),
+              "exit %d, jaws %s, closed %s mm from the good grasp, let go %.1f degrees round, %r" % (code, jaws, np.round(closed, 1).tolist(), turned, out.splitlines()[-1][:60]))
+        code, out, s, jaws = pick(0)
+        back = np.linalg.norm(forward(s["jaws"][2][1])[:3, 3] - forward(s["jaws"][1][1])[:3, 3]) * 1000 if len(jaws) > 2 else 99
+        check("a pick set down where it was", code == 0 and "set down where it was taken" in out.splitlines()[-1] and jaws == ["open", "close", "open", "close"] and back < 3.0 and near_rest(s), "exit %d, jaws %s, let go %.1f mm from where it was taken" % (code, jaws, back))
+        code, out, s, jaws = pick(-20, lost=84)
+        check("a pick, the mark lost", code == 1 and jaws == ["open"] and "the jaws were not closed" in out.splitlines()[-1], "exit %d, jaws %s, %r" % (code, jaws, out.splitlines()[-1][:70]))
+        code, out, s, jaws = pick(-20, low=low)
+        check("a pick, the last stages without the camera", code == 1 and jaws == ["open"] and "without the camera" in out.splitlines()[-1], "exit %d, jaws %s, %r" % (code, jaws, out.splitlines()[-1][:70]))
+        code, out, s, jaws = pick(-20, env=dict(WITHIN="0"))
+        check("a pick, the last look off", code == 1 and jaws == ["open"] and "more than 0 pixels" in out.splitlines()[-1], "exit %d, jaws %s, %r" % (code, jaws, out.splitlines()[-1][:70]))
+        code, out, s, jaws = pick(-20, silent=[0, 10**6])
+        check("a pick, the camera not answering", code == 1 and jaws == [] and s.get("steps", 0) == 0 and "nothing moved" in out.splitlines()[-1], "exit %d, jaws %s, %d steps, %r" % (code, jaws, s.get("steps", 0), out.splitlines()[-1][:70]))
+        code, out, s, jaws = pick(-20, scatter=6)
+        check("a pick, the camera settling", code == 0 and jaws == ["open", "close", "open", "close"] and near_rest(s), "exit %d, jaws %s, %d looks, %r" % (code, jaws, s["looks"], out.splitlines()[-1][:60]))
+        code, out, s, jaws = pick(-20, scatter=10**6)
+        check("a pick, no steady mark", code == 1 and jaws == [] and near_rest(s) and s.get("off") and "nothing was begun" in out.splitlines()[-1], "exit %d, jaws %s, %d steps, %r" % (code, jaws, s.get("steps", 0), out.splitlines()[-1][:60]))
+        code, out, s, jaws = pick(-20, lost=0)
+        check("a pick in the dark", code == 1 and jaws == [] and near_rest(s) and s.get("off") and "nothing was begun" in out.splitlines()[-1], "exit %d, jaws %s, %d steps, %r" % (code, jaws, s.get("steps", 0), out.splitlines()[-1][:60]))
+        code, out, s, jaws = pick(-20, empty=1)
+        check("a pick of nothing", code == 1 and jaws == ["open", "close"] and "did not say they hold" in out.splitlines()[-1] and s["steps"] == s["jaws"][1][2], "exit %d, jaws %s, %d steps after the close" % (code, jaws, s["steps"] - s["jaws"][-1][2]))
+        code, out, s, jaws = pick(-20, mute="close")
+        check("a pick, the jaws silent", code == 1 and jaws == ["open"] and "no answer" in out.splitlines()[-1], "exit %d, jaws %s, %r" % (code, jaws, out.splitlines()[-1][:70]))
+        code, out, s, jaws = pick(40)
+        back = np.linalg.norm(forward(s["jaws"][2][1])[:3, 3] - forward(s["jaws"][1][1])[:3, 3]) * 1000 if len(jaws) > 2 else 99
+        check("a pick, the carry into the tower", code == 1 and "not carried" in out.splitlines()[-1] and jaws == ["open", "close", "open", "close"] and back < 3.0 and near_rest(s), "exit %d, jaws %s, let go %.1f mm from where it was taken, %r" % (code, jaws, back, out.splitlines()[-1][:50]))
+        code, out, s, jaws = pick(0, env=dict(HIGH="-1"))
+        check("a pick, the set-down too high", code == 1 and jaws == ["open", "close"] and "the jaws stay closed" in out.splitlines()[-1], "exit %d, jaws %s, %r" % (code, jaws, out.splitlines()[-1][:80]))
+        steps = s["steps"]
+        code, out, s, jaws = pick(-20, refuse=steps + 12)
+        check("a pick, refused on the way to rest", code == 1 and jaws == ["open", "close", "open"] and "on the way to rest" in out.splitlines()[-1] and not near_rest(s), "exit %d, jaws %s, %r" % (code, jaws, out.splitlines()[-1][:60]))
     sys.exit(failures)
 
 
